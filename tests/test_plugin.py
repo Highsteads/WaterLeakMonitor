@@ -35,7 +35,8 @@ _ind.devices = {}
 _ind.server = MagicMock()
 sys.modules["indigo"] = _ind
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
+_HERE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
+                                      "WaterLeakMonitor.indigoPlugin", "Contents", "Server Plugin"))
 sys.path.insert(0, _HERE)
 import plugin as wlm   # noqa: E402
 

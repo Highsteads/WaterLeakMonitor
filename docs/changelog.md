@@ -7,6 +7,10 @@ nav_order: 8
 
 The newest version is at the top.
 
+## 1.10.3 — 30 November 2026
+
+Housekeeping only: nothing changes in how the plugin works. The test files moved out of the plugin bundle into the repository's tests folder, so the bundle holds only what Indigo runs.
+
 ## 1.10.2 — 1 November 2026
 
 - When the plugin re-checks a leak five seconds after first seeing it, it now treats a sensor you have disabled in Indigo the same way as one that has stopped answering. Before, it only checked for an error, so a disabled sensor's last reading could still confirm a leak. Nothing else changed.

@@ -5,8 +5,8 @@
 #              Pushover + Email alerts with confirmation retests to avoid
 #              false alarms.
 # Author:      CliveS & Claude Fable 5.1 & Claude Opus 5.5
-# Date:        01-11-2026
-# Version:     1.10.2
+# Date:        30-11-2026
+# Version:     1.10.3
 #
 # v1.10.2 (01-11-2026, Claude Opus 5.5): the leak confirmation retest uses the
 # same _unavailable_reason() test as the main loop. It checked only the error
