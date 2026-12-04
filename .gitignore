@@ -11,6 +11,7 @@ Contents/Packages/
 
 # Claude Code context file — local only
 CLAUDE.md
+AGENTS.md
 
 # Test runner artefacts
 .pytest_cache/
