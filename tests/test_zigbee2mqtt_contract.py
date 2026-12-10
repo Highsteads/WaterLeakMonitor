@@ -78,8 +78,9 @@ def test_availability_state_alone_is_not_the_signal(setup):
 
 
 def test_an_outage_during_a_leak_is_not_a_new_leak_when_it_ends(setup):
-    """Wet and alerted -> bridge down -> back and still wet: the same leak, so
-    no second urgent alert (1.11.0); the back notice says it still reads wet."""
+    """Wet and alerted -> bridge down -> back and still wet: the same leak, but
+    the return sends one more urgent alert (as 1.10.3 did); the back notice says
+    it still reads wet. No second shut-off."""
     plugin, sensor, pushover = setup
     sensor.states["waterLeak"] = True
     plugin._check_leak_sensor()
@@ -88,9 +89,31 @@ def test_an_outage_during_a_leak_is_not_a_new_leak_when_it_ends(setup):
     plugin._check_leak_sensor()
     sensor.errorState = None
     plugin._check_leak_sensor()
-    assert len(_urgent_alerts(pushover)) == 1
+    assert len(_urgent_alerts(pushover)) == 2
     bodies = [c.kwargs["props"]["msgBody"] for c in pushover.executeAction.call_args_list]
     assert any("still reads wet" in b for b in bodies)
+
+
+def test_return_wet_alerts_even_when_the_offline_notice_is_suppressed(setup):
+    """Offline notice suppressed (inside the notice gap), yet a latched leak
+    returning wet still sends the urgent alert, once, with no second response."""
+    plugin, sensor, pushover = setup
+    sensor.states["waterLeak"] = True
+    plugin._check_leak_sensor()
+    assert len(_urgent_alerts(pushover)) == 1
+    watch = plugin.watches[SENSOR_ID]
+    watch.offline_notice_next = wlm._time.monotonic() + 1800
+    plugin._run_response = MagicMock(return_value="")
+    sensor.errorState = "bridge down"
+    plugin._check_leak_sensor()
+    titles = [c.kwargs["props"]["msgTitle"] for c in pushover.executeAction.call_args_list]
+    assert "Leak sensor not answering" not in titles
+    sensor.errorState = None
+    plugin._check_leak_sensor()
+    assert len(_urgent_alerts(pushover)) == 2
+    plugin._check_leak_sensor()
+    assert len(_urgent_alerts(pushover)) == 2
+    plugin._run_response.assert_not_called()
 
 
 def test_the_back_notice_follows_the_bridge_returning(setup):

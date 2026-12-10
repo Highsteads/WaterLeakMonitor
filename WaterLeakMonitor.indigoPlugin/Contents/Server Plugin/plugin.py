@@ -280,6 +280,7 @@ class _Watch:
         self.offline_since       = None    # monotonic time the sensor went unavailable
         self.offline_notified    = False   # user told it is down, not yet told it is back
         self.offline_notice_next = 0.0     # earliest monotonic time for another down notice
+        self.wet_after_outage    = False   # a latched leak lost its sensor; alert when it returns wet
         self.missing             = False   # the id matches no device
         self.missing_log_next    = 0.0
 
@@ -295,6 +296,7 @@ class _Watch:
         self.response_text  = ""
         self.alert_sent     = False
         self.alert_retry_at = 0.0
+        self.wet_after_outage = False
 
 
 class Plugin(indigo.PluginBase):
@@ -692,6 +694,7 @@ class Plugin(indigo.PluginBase):
             # dry; only a leak still being checked is dropped.
             if watch.confirmed:
                 watch.confirm_at = None
+                watch.wet_after_outage = True
             else:
                 watch.reset_leak()
             watch.last_state = None
@@ -709,6 +712,16 @@ class Plugin(indigo.PluginBase):
             return
 
         now = _time.monotonic()
+        if watch.confirmed and watch.wet_after_outage:
+            # A latched leak reads wet again after the sensor dropped out: send
+            # the urgent alert once per return, whatever the offline-notice gap.
+            # No second shut-off or action group (watch.responded stays set).
+            watch.wet_after_outage = False
+            if watch.alert_sent:
+                self.logger.warning(f"[!] LEAK STILL WET after the sensor returned "
+                                    f"({sensor.name}) — alerting again")
+                self._send_alerts(watch, still=True)
+                watch.realert_at = _time.monotonic() + self.realert_minutes * 60
         if not watch.confirmed:
             if watch.confirm_at is None:
                 self.logger.warning(

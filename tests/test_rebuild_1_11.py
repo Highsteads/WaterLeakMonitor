@@ -511,7 +511,7 @@ def _offline_then_back_wet(house, p):
     return house["s"][A]
 
 
-def test_offline_then_back_still_wet_is_not_a_new_leak(house):
+def test_offline_then_back_still_wet_is_not_a_new_response(house):
     p = make_plugin(prefs={"leakSensorId": str(A), "shutoffDeviceId": str(VALVE),
                            "responseActionGroupId": str(GROUP)})
     p.triggerStartProcessing(FakeTrigger(6, "leakConfirmed"))
@@ -521,7 +521,7 @@ def test_offline_then_back_still_wet_is_not_a_new_leak(house):
         p._check_leak_sensor()
     assert house["device"].turnOff.call_count == 1
     assert house["group"].execute.call_count == 1
-    assert len(_urgent(house["pushover"])) == 1
+    assert len(_urgent(house["pushover"])) == 2   # the original plus one on return
     assert _fired(house).count("leakConfirmed") == 1
 
 
