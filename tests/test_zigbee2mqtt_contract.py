@@ -77,9 +77,9 @@ def test_availability_state_alone_is_not_the_signal(setup):
     assert len(_urgent_alerts(pushover)) == 1
 
 
-def test_an_outage_during_a_leak_alerts_again_when_it_ends(setup):
-    """Wet and alerted -> bridge down -> back and still wet: alerted again,
-    so a leak that outlasts an outage is not forgotten."""
+def test_an_outage_during_a_leak_is_not_a_new_leak_when_it_ends(setup):
+    """Wet and alerted -> bridge down -> back and still wet: the same leak, so
+    no second urgent alert (1.11.0); the back notice says it still reads wet."""
     plugin, sensor, pushover = setup
     sensor.states["waterLeak"] = True
     plugin._check_leak_sensor()
@@ -88,7 +88,9 @@ def test_an_outage_during_a_leak_alerts_again_when_it_ends(setup):
     plugin._check_leak_sensor()
     sensor.errorState = None
     plugin._check_leak_sensor()
-    assert len(_urgent_alerts(pushover)) == 2
+    assert len(_urgent_alerts(pushover)) == 1
+    bodies = [c.kwargs["props"]["msgBody"] for c in pushover.executeAction.call_args_list]
+    assert any("still reads wet" in b for b in bodies)
 
 
 def test_the_back_notice_follows_the_bridge_returning(setup):

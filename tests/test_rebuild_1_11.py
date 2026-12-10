@@ -116,7 +116,7 @@ def _wet(sensor, wet=True):
 # ── upgrade from 1.10: the installed settings, exactly ──────────────────────
 
 def test_a_1_10_install_still_alerts_unchanged(house):
-    """The live prefs on 10-12-2026 were leakSensorId "5913615" (a string),
+    """The live prefs on 10-12-2026 were leakSensorId "7700123" (a string),
     reAlertMinutes "0" and the old subject: no new key at all. That sensor must
     still be watched, and a leak must still reach Pushover at high priority
     and email, with nothing switched or run."""
@@ -499,3 +499,69 @@ def test_join_names():
     assert wlm._join_names(["a"]) == "a"
     assert wlm._join_names(["a", "b"]) == "a and b"
     assert wlm._join_names(["a", "b", "c"]) == "a, b and c"
+
+
+# ── audit fixes: a leak that survives the sensor dropping out ───────────────
+
+def _offline_then_back_wet(house, p):
+    _wet(house["s"][A])
+    p._check_leak_sensor()
+    house["s"][A].errorState = "no ack"
+    p._check_leak_sensor()
+    return house["s"][A]
+
+
+def test_offline_then_back_still_wet_is_not_a_new_leak(house):
+    p = make_plugin(prefs={"leakSensorId": str(A), "shutoffDeviceId": str(VALVE),
+                           "responseActionGroupId": str(GROUP)})
+    p.triggerStartProcessing(FakeTrigger(6, "leakConfirmed"))
+    sensor = _offline_then_back_wet(house, p)
+    sensor.errorState = None
+    for _ in range(3):
+        p._check_leak_sensor()
+    assert house["device"].turnOff.call_count == 1
+    assert house["group"].execute.call_count == 1
+    assert len(_urgent(house["pushover"])) == 1
+    assert _fired(house).count("leakConfirmed") == 1
+
+
+def test_a_leak_is_cleared_only_by_a_dry_reading(house):
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    p.triggerStartProcessing(FakeTrigger(7, "leakCleared"))
+    dev = _status(p, FakeStatusDevice(9010))
+    sensor = _offline_then_back_wet(house, p)
+    assert dev.states["onOffState"] is True and dev.states["status"] == "leak"
+    assert "leakCleared" not in _fired(house)
+    sensor.errorState = None
+    _wet(sensor, False)
+    p._check_leak_sensor()
+    assert dev.states["onOffState"] is False
+    assert _fired(house).count("leakCleared") == 1
+
+
+def test_a_new_leak_after_dry_is_responded_to_again(house):
+    p = make_plugin(prefs={"leakSensorId": str(A), "shutoffDeviceId": str(VALVE)})
+    sensor = _offline_then_back_wet(house, p)
+    sensor.errorState = None
+    _wet(sensor, False)
+    p._check_leak_sensor()
+    _wet(sensor)
+    p._check_leak_sensor()
+    assert house["device"].turnOff.call_count == 2
+
+
+def test_device_settings_compare_tolerant_of_text_bools():
+    same = wlm._same_setting
+    assert same("true", True) and same("False", False) and same(True, True)
+    assert not same("false", True) and not same(None, True) and not same("", False)
+    assert same("x", "x") and not same("x", "y")
+
+
+def test_a_host_returning_text_bools_does_not_rewrite_the_props(house):
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    dev = FakeStatusDevice(9011)
+    dev.pluginProps = {"sensorId": "0", "SupportsOnState": "true",
+                       "SupportsSensorValue": "false", "SupportsStatusRequest": "false"}
+    dev.replacePluginPropsOnServer = MagicMock()
+    p.deviceStartComm(dev)
+    dev.replacePluginPropsOnServer.assert_not_called()

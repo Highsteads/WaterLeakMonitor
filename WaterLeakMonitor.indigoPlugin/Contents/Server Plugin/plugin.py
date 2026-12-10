@@ -179,6 +179,16 @@ STATUS_DEVICE_PROPS = {
 }
 
 
+def _same_setting(have, want):
+    """True if a stored device setting equals the wanted one. A host may hand
+    a bool back as the text "true"/"false", which is not a different setting."""
+    if isinstance(want, bool):
+        if isinstance(have, str):
+            return have.strip().lower() == ("true" if want else "false")
+        return have is want or (isinstance(have, bool) and have == want)
+    return have == want
+
+
 def _as_int(value, default):
     """Coerce a config value to int, returning default on blank/non-numeric input."""
     try:
@@ -261,6 +271,7 @@ class _Watch:
         self.last_state          = None    # last wet/dry reading (None = unknown)
         self.confirm_at          = None    # monotonic time of the retest, while checking
         self.confirmed           = False   # a leak confirmed and not yet dry again
+        self.responded           = False   # shut-off and action group done for this leak
         self.leaking_since       = None    # datetime the leak was confirmed
         self.response_text       = ""      # what the plugin did about it, for the alert
         self.alert_sent          = False   # True only once an alert has been DELIVERED
@@ -279,6 +290,7 @@ class _Watch:
     def reset_leak(self):
         self.confirm_at     = None
         self.confirmed      = False
+        self.responded      = False
         self.leaking_since  = None
         self.response_text  = ""
         self.alert_sent     = False
@@ -439,7 +451,7 @@ class Plugin(indigo.PluginBase):
         if dev.deviceTypeId != STATUS_DEVICE_TYPE:
             return
         props = dev.pluginProps
-        wrong = {k: v for k, v in STATUS_DEVICE_PROPS.items() if props.get(k) != v}
+        wrong = {k: v for k, v in STATUS_DEVICE_PROPS.items() if not _same_setting(props.get(k), v)}
         if wrong:
             # Indigo restarts the device after a props change, which calls this
             # again with the props right, so nothing else happens on this pass.
@@ -647,11 +659,11 @@ class Plugin(indigo.PluginBase):
             return
         watch.offline_notified = False
         self.logger.info(f"Leak sensor '{sensor.name}' is answering again — watching resumed")
-        self._send_status_notice(
-            "Leak sensor back",
-            f"{sensor.name} is answering again after {_describe_duration(away)}, and "
-            f"Water Leak Monitor is watching it once more.",
-        )
+        body = (f"{sensor.name} is answering again after {_describe_duration(away)}, and "
+                f"Water Leak Monitor is watching it once more.")
+        if watch.confirmed and self._leak_state(sensor):
+            body += " It still reads wet, from the leak found earlier."
+        self._send_status_notice("Leak sensor back", body)
         self._fire_event("sensorAnswering", watch.dev_id)
 
     def _check_one(self, watch):
@@ -675,9 +687,13 @@ class Plugin(indigo.PluginBase):
         if reason:
             if watch.alert_sent or watch.last_state:
                 self.logger.debug(f"Sensor '{sensor.name}' unavailable — resetting leak state")
-            # Not known to be dry, so no "cleared" event; when it answers again
-            # still wet, the leak is confirmed and alerted afresh.
-            watch.reset_leak()
+            # Not known to be dry, so no "cleared" event. A confirmed leak stays
+            # latched (response done, status device on) until the sensor reads
+            # dry; only a leak still being checked is dropped.
+            if watch.confirmed:
+                watch.confirm_at = None
+            else:
+                watch.reset_leak()
             watch.last_state = None
             self._note_sensor_unavailable(watch, sensor, reason)
             return
@@ -753,7 +769,9 @@ class Plugin(indigo.PluginBase):
         Alerts are sent by the caller (and retried until delivered)."""
         watch.confirmed     = True
         watch.leaking_since = datetime.now()
-        watch.response_text = self._run_response(watch)
+        if not watch.responded:
+            watch.responded     = True
+            watch.response_text = self._run_response(watch)
         self._record_event_on_devices(watch, {
             "lastLeakSensor": watch.name,
             "lastLeakTime":   watch.leaking_since.strftime(STATE_TIME_FORMAT),

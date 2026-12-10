@@ -209,13 +209,21 @@ class TestStateMachine(unittest.TestCase):
         self.p._check_leak_sensor()
         self.assertFalse(W(self.p).alert_sent)
 
-    def test_latch_clears_on_errorstate(self):
+    def test_latch_holds_through_errorstate_and_clears_when_dry(self):
         self.sensor.states["waterLeak"] = True
         self.p._check_leak_sensor()
         self.assertTrue(W(self.p).alert_sent)
         self.sensor.errorState = "no ack"
         self.p._check_leak_sensor()
+        # 1.11.0: a confirmed leak stays latched while the sensor is offline
+        self.assertTrue(W(self.p).alert_sent)
+        self.assertTrue(W(self.p).confirmed)
+        # ... and clears only on a dry reading
+        self.sensor.errorState = None
+        self.sensor.states["waterLeak"] = False
+        self.p._check_leak_sensor()
         self.assertFalse(W(self.p).alert_sent)
+        self.assertFalse(W(self.p).confirmed)
 
     def test_false_alarm_cancels_and_rearms(self):
         # leak appears, but clears during the retest -> false alarm, no latch,
