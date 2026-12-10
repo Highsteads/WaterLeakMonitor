@@ -1,8 +1,8 @@
 # Water Leak Monitor for Indigo
 
-**Watch a water leak sensor from Indigo, and get a Pushover message and an email the moment it finds water.**
+**Watch your water leak sensors from Indigo, get a Pushover message and an email the moment one finds water, and have a valve or plug shut off.**
 
-**Version:** 1.10.3 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
+**Version:** 1.11.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
 
 **[Read the full guide](https://highsteads.github.io/WaterLeakMonitor/)** — setting up, what the alerts look like, and what to do when something goes wrong.
 
@@ -10,19 +10,24 @@
 
 ## What it does
 
-This plugin lets [Indigo](https://www.indigodomo.com) keep watch on a water leak sensor you already have. I use it on the sensor by the boiler in the bathroom, where a slow drip could go unseen for days.
+This plugin lets [Indigo](https://www.indigodomo.com) keep watch on the water leak sensors you already have, as many as you like. I use it on the sensor by the boiler in the bathroom, where a slow drip could go unseen for days.
 
-- **Checks your leak sensor every two seconds.**
+- **Checks each of your leak sensors every two seconds,** each on its own, so one sensor with a problem never stops the others being watched.
 - **Checks a second time before it alerts,** five seconds later, so a sensor that reads wet for a moment does not wake you for nothing.
-- **Sends a Pushover message and an email** naming the sensor and the time. The Pushover message goes at high priority and makes the phone vibrate.
+- **Sends a Pushover message and an email** naming the sensor and the time, in plain sentences. The Pushover message goes at high priority and makes the phone vibrate.
+- **Can shut the water off.** On a confirmed leak it can switch off a valve or a plug and run an action group, once per leak, and the alert says what it did. It never turns anything back on by itself.
+- **A Water Leak Status device** for control pages, reading on while a leak is confirmed, for one sensor or all of them.
+- **Four triggers:** Leak Confirmed, Leak Cleared, Sensor Not Answering and Sensor Answering Again, each for any sensor or one in particular.
 - **Keeps trying if an alert cannot be sent.** If neither the email nor the Pushover message goes out, the plugin tries again every minute while the sensor is wet, so a real leak is never lost because your mail was down.
 - **Can repeat the alert** every so many minutes while the sensor stays wet.
-- **Tells you when the sensor stops answering,** and again when it is back, so a flat battery cannot leave the house unwatched without you knowing.
+- **Tells you when a sensor stops answering,** and again when it is back, so a flat battery cannot leave the house unwatched without you knowing.
 - **Sends a test alert** from the Plugins menu, so you can check both reach you without a real leak.
 
 ## What it works with
 
-- **Leak sensors:** Zigbee sensors added through Zigbee2MQTT, Z-Wave sensors, and any other leak sensor that Indigo shows as on when it is wet. The plugin watches one sensor.
+- **Leak sensors:** Zigbee sensors added through Zigbee2MQTT, Z-Wave sensors, and any other leak sensor that Indigo shows as on when it is wet, as many as you like. Proven here on an Aqara Zigbee sensor. Z-Wave sensors are read from Indigo's own on and off, which the tests cover.
+- **Shut-off:** any valve, plug or switch that Indigo can turn off or on. Built from Indigo's documents, not yet proven on a real valve: please report how yours behaves.
+- **Status device and triggers:** built on Indigo's own devices and triggers and covered by tests, not yet run on my own house.
 - **Pushover:** the Pushover plugin for Indigo, from the Indigo Plugin Store.
 - **Email:** Indigo's own Email+ plugin, with an outgoing mail account set up in it.
 
@@ -36,13 +41,17 @@ You need at least one of Pushover and Email+, and I recommend both.
 
 ## Setting it up
 
-1. In Indigo's main window, right-click your leak sensor and choose **Copy ID**.
-2. Open **Plugins → Water Leak Monitor → Configure**, paste the number into **Leak Sensor Device ID**, fill in **Alert Email Address**, and click **Save**.
-3. Choose **Plugins → Water Leak Monitor → Send Test Alert (verify Pushover + email)**, and check your phone and inbox.
+1. Open **Plugins → Water Leak Monitor → Configure**, click each leak sensor you want watched in **Leak sensors** (hold Command to pick more than one), fill in **Alert Email Address**, and click **Save**.
+2. Choose **Plugins → Water Leak Monitor → Send Test Alert (verify Pushover + email)**, and check your phone and inbox.
+3. If you like, choose a valve or plug to shut off and an action group to run on a leak, in the same **Configure** window.
+
+Upgrading from 1.10 or earlier needs nothing doing: the sensor number you typed in before is still watched.
 
 The [full guide](https://highsteads.github.io/WaterLeakMonitor/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.11.0** — Watch as many leak sensors as you like, shut a valve or plug off and run an action group on a confirmed leak, a Water Leak Status device and four triggers, and alerts in plain sentences. The sensor you watch now is still watched after the upgrade.
 
 **v1.10.3** — Housekeeping only: nothing changes in how the plugin works. The test files moved out of the plugin bundle into the repository's tests folder, so the bundle holds only what Indigo runs.
 
@@ -53,8 +62,6 @@ The [full guide](https://highsteads.github.io/WaterLeakMonitor/) goes through ea
 **v1.10.0** — The plugin now tells you when your leak sensor stops answering, and again when it is back. The sensor box in the settings starts empty instead of holding my own sensor's number.
 
 **v1.9.3** — The plugin carries a note of where its code lives on GitHub, the same way other Indigo plugins do. Nothing else changed.
-
-**v1.9.2** — The help text in the settings window is no longer cut off part way through. No setting or behaviour changed.
 
 Every version is listed in the [version history](https://highsteads.github.io/WaterLeakMonitor/changelog.html).
 

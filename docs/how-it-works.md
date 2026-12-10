@@ -9,21 +9,25 @@ You do not need to know any of this to use the plugin. It is here for anyone who
 
 ## Checking every two seconds
 
-Every two seconds the plugin looks at your leak sensor in Indigo and reads whether it is wet.
+Every two seconds the plugin looks at each of your leak sensors in Indigo and reads whether it is wet.
 
 - If the sensor has its own **water leak** reading, as Zigbee sensors added through Zigbee2MQTT do, the plugin reads that.
 - If not, it reads whether the sensor shows **on**, which is how Z-Wave and most other leak sensors show water.
 
-It watches one sensor, the one whose ID number is in the settings.
+It watches every sensor picked in the settings, the one in the older **Also watch sensor ID** box, and any sensor a [Water Leak Status device](triggers.md) names. Each sensor is checked on its own, so a sensor with a problem never stops the plugin watching the others.
 
 ## Checking twice before it alerts
 
-When the sensor first reads wet, the Event Log says **LEAK DETECTED — starting confirmation process**. The plugin then waits five seconds and looks again.
+When a sensor first reads wet, the Event Log says **LEAK DETECTED** at that sensor. Five seconds later the plugin looks at it again. It keeps watching the other sensors while it waits.
 
-- **Still wet** — the log says **LEAK CONFIRMED after retests**, and the plugin sends the alerts.
+- **Still wet** — the log says **LEAK CONFIRMED**, the plugin does whatever you set it to do about a leak (see below), and sends the alerts.
 - **Dry again** — the log says the leak cleared and calls it a false alarm. No alert goes out.
 
 If the sensor reads wet again later, the whole check starts again, so a leak that comes and goes is still caught.
+
+## Doing something about it
+
+If you have chosen a **Shut-off device** or an action group in the [settings](settings.md), the plugin switches the device and runs the group the moment a leak is confirmed, before it sends the alerts, and whether or not the alerts get through. It does this once for each leak, not again with repeat alerts or when it retries a failed alert, and it never turns anything back on. The **Leak Confirmed** trigger runs at the same moment.
 
 ## Making sure the alert gets out
 
@@ -35,7 +39,7 @@ Once one alert has gone out, the plugin does not send another for the same leak 
 
 ## When the sensor reads dry
 
-When the sensor reads dry again, the Event Log says **Leak sensor cleared** and the plugin is ready for the next leak. It sends no all-clear message.
+When a sensor with a confirmed leak reads dry again, the Event Log says it is dry again, the **Leak Cleared** trigger runs, and the plugin is ready for the next leak. It sends no all-clear message.
 
 ## When the sensor itself has a problem
 
@@ -47,7 +51,7 @@ If the error comes in the middle of a leak, the plugin starts afresh when the se
 
 ## When no sensor is chosen
 
-If the **Leak Sensor Device ID** box is empty, the plugin watches nothing, and says so once in the Event Log each time it starts or you save the settings. If the number in the box matches no device, the Event Log shows a red line once an hour until you put it right.
+If no sensor is chosen anywhere, the plugin watches nothing, and says so once in the Event Log each time it starts or you save the settings. If a chosen sensor has been deleted from Indigo, the Event Log shows a red line for it once an hour until you put it right.
 
 ## What goes in the log
 

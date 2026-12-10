@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<Events>
+    <SupportURL>https://highsteads.github.io/WaterLeakMonitor/triggers.html</SupportURL>
+    <Event id="leakConfirmed">
+        <Name>Leak Confirmed</Name>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="any" method="sensorFilterChoices"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+    <Event id="leakCleared">
+        <Name>Leak Cleared (dry again)</Name>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="any" method="sensorFilterChoices"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+    <Event id="sep1"/>
+    <Event id="sensorNotAnswering">
+        <Name>Sensor Not Answering</Name>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="any" method="sensorFilterChoices"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+    <Event id="sensorAnswering">
+        <Name>Sensor Answering Again</Name>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="any" method="sensorFilterChoices"/>
+            </Field>
+        </ConfigUI>
+    </Event>
+</Events>

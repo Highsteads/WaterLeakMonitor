@@ -7,9 +7,17 @@
 
     <Field type="separator" id="sep1"/>
 
+    <Field type="list" id="leakSensorIds" rows="8">
+        <Label>Leak sensors:</Label>
+        <List class="self" method="leakSensorChoices"/>
+    </Field>
+    <Field id="label_leakSensorIds_info" type="label">
+        <Label>Pick every leak sensor to watch. Hold Command and click to pick more than one. Each alert names the sensor that found water.</Label>
+    </Field>
+
     <Field type="textfield" id="leakSensorId" defaultValue="">
-        <Label>Leak Sensor Device ID:</Label>
-        <Description>Right-click the sensor, choose Copy ID and paste it here. Blank watches nothing.</Description>
+        <Label>Also watch sensor ID:</Label>
+        <Description>The older one-sensor box. A number here is still watched.</Description>
     </Field>
 
     <Field type="textfield" id="alertEmail" defaultValue="">
@@ -26,6 +34,33 @@
     <Field type="textfield" id="reAlertMinutes" defaultValue="0">
         <Label>Re-alert every (minutes):</Label>
         <Description>If a confirmed leak keeps flowing, re-send the alert this often. 0 = alert once only (default).</Description>
+    </Field>
+
+    <Field type="separator" id="sep3"/>
+
+    <Field id="label_response_info" type="label">
+        <Label>On a confirmed leak the plugin can also switch a valve or a plug and run an action group. It does this once per leak, and never turns anything back on by itself.</Label>
+    </Field>
+
+    <Field type="menu" id="shutoffDeviceId" defaultValue="0">
+        <Label>Shut-off device:</Label>
+        <List class="self" method="shutoffDeviceChoices"/>
+    </Field>
+
+    <Field type="menu" id="shutoffCommand" defaultValue="off">
+        <Label>To shut it off:</Label>
+        <List>
+            <Option value="off">Turn it off</Option>
+            <Option value="on">Turn it on</Option>
+        </List>
+    </Field>
+    <Field id="label_shutoffCommand_info" type="label">
+        <Label>Most valves close when turned off. Choose Turn it on only for a valve that closes when on.</Label>
+    </Field>
+
+    <Field type="menu" id="responseActionGroupId" defaultValue="0">
+        <Label>Run action group:</Label>
+        <List class="self" method="actionGroupChoices"/>
     </Field>
 
     <Field type="separator" id="sep2"/>

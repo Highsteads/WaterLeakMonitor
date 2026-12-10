@@ -1,11 +1,20 @@
 ---
 title: Version history
-nav_order: 8
+nav_order: 9
 ---
 
 # Version history
 
 The newest version is at the top.
+
+## 1.11.0 — 10 December 2026
+
+- **Watch as many leak sensors as you like.** Pick them from a list in **Configure**. Each one is checked on its own, and each alert names the sensor that found water. The number in the old **Leak Sensor Device ID** box (now **Also watch sensor ID**) is still watched, so an upgrade needs nothing doing.
+- **Do something about a leak, not just send a message.** On a confirmed leak the plugin can switch off a valve or a plug, and run an action group. It does this once per leak, whether or not the alerts get through, says in the alert what it did, and never turns anything back on. This has not yet been proven on a real valve.
+- **A Water Leak Status device** that reads on while a leak is confirmed, for one sensor or all of them, with states for which sensors are leaking, since when, and which are not answering.
+- **Four triggers**: Leak Confirmed, Leak Cleared (dry again), Sensor Not Answering and Sensor Answering Again, each for any sensor or one in particular.
+- The leak alert is written in plain sentences, such as "Kitchen Under Sink found water at 3:42pm", instead of "LEAK DETECTED" and "Status: ACTIVE".
+- While the plugin waits five seconds to look at a wet sensor again, it carries on watching the others.
 
 ## 1.10.3 — 30 November 2026
 

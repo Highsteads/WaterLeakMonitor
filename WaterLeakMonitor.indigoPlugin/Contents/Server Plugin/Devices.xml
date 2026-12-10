@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<Devices>
+    <Device type="sensor" id="leakStatus">
+        <Name>Water Leak Status</Name>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Show:</Label>
+                <List class="self" filter="all" method="sensorFilterChoices"/>
+            </Field>
+            <Field id="label_sensorId_info" type="label">
+                <Label>Show one leak sensor, or every sensor the plugin watches. A sensor chosen here is watched even if it is not picked in Configure. The device reads on while a leak is confirmed.</Label>
+            </Field>
+            <Field id="SupportsOnState" type="checkbox" defaultValue="true" hidden="true">
+                <Label/>
+            </Field>
+            <Field id="SupportsSensorValue" type="checkbox" defaultValue="false" hidden="true">
+                <Label/>
+            </Field>
+            <Field id="SupportsStatusRequest" type="checkbox" defaultValue="false" hidden="true">
+                <Label/>
+            </Field>
+        </ConfigUI>
+        <States>
+            <State id="status">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Status</TriggerLabel>
+                <ControlPageLabel>Status</ControlPageLabel>
+            </State>
+            <State id="leakCount">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Sensors leaking</TriggerLabel>
+                <ControlPageLabel>Sensors leaking</ControlPageLabel>
+            </State>
+            <State id="leakingSensors">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Leaking sensors</TriggerLabel>
+                <ControlPageLabel>Leaking sensors</ControlPageLabel>
+            </State>
+            <State id="leakingSince">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Leaking since</TriggerLabel>
+                <ControlPageLabel>Leaking since</ControlPageLabel>
+            </State>
+            <State id="sensorsWatched">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Sensors watched</TriggerLabel>
+                <ControlPageLabel>Sensors watched</ControlPageLabel>
+            </State>
+            <State id="sensorsNotAnswering">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Sensors not answering</TriggerLabel>
+                <ControlPageLabel>Sensors not answering</ControlPageLabel>
+            </State>
+            <State id="notAnsweringSensors">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Sensors not answering (names)</TriggerLabel>
+                <ControlPageLabel>Sensors not answering (names)</ControlPageLabel>
+            </State>
+            <State id="lastLeakSensor">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last leak at</TriggerLabel>
+                <ControlPageLabel>Last leak at</ControlPageLabel>
+            </State>
+            <State id="lastLeakTime">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last leak time</TriggerLabel>
+                <ControlPageLabel>Last leak time</ControlPageLabel>
+            </State>
+            <State id="lastClearedTime">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last dry again time</TriggerLabel>
+                <ControlPageLabel>Last dry again time</ControlPageLabel>
+            </State>
+        </States>
+    </Device>
+</Devices>

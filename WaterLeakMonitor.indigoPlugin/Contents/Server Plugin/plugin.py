@@ -1,12 +1,29 @@
 #! /usr/bin/env python
 # -*- coding: utf-8 -*-
 # Filename:    plugin.py
-# Description: Water Leak Monitor - monitors water leak sensors and sends
-#              Pushover + Email alerts with confirmation retests to avoid
-#              false alarms.
+# Description: Water Leak Monitor - watches any number of water leak sensors,
+#              confirms a leak with a retest, then alerts (Pushover + email),
+#              can shut a valve or plug off and run an action group, and keeps
+#              a Water Leak Status device and four trigger events up to date.
 # Author:      CliveS & Claude Fable 5.1 & Claude Opus 5.5
-# Date:        30-11-2026
-# Version:     1.10.3
+# Date:        10-12-2026
+# Version:     1.11.0
+#
+# v1.11.0 (10-12-2026, Claude Opus 5.5): the competitor-review rebuild.
+# - Any number of sensors: a pick list in Configure, plus the old Leak Sensor
+#   Device ID box (still honoured, so an install from 1.10 keeps watching its
+#   sensor unchanged), plus any sensor a Water Leak Status device names. Each
+#   sensor has its own record (_Watch): confirmation, alert latch, delivery
+#   retry, re-alert, offline notices and not-found logging.
+# - The five-second retest no longer blocks the loop: the first wet reading
+#   starts a confirmation, and the tick at or after five seconds reads the
+#   sensor again, exactly once, as the old blocking retest did. Other sensors
+#   keep being watched meanwhile.
+# - A confirmed leak can turn a device off (or on) and run an action group,
+#   once per confirmed leak, whether or not the alert could be delivered.
+# - New Water Leak Status device (one sensor, or all) and four events: Leak
+#   Confirmed, Leak Cleared, Sensor Not Answering, Sensor Answering Again.
+# - The leak alert is written in plain sentences and says what was done.
 #
 # v1.10.2 (01-11-2026, Claude Opus 5.5): the leak confirmation retest uses the
 # same _unavailable_reason() test as the main loop. It checked only the error
@@ -128,10 +145,38 @@ except ImportError:
 # CONFIGURATION (defaults — overridden by PluginConfig / IndigoSecrets)
 # ================================
 
-# No default leak sensor: a blank Leak Sensor Device ID means "not configured".
-# (Until v1.10.0 the default was the author's own device ID, which does not exist
-# on anyone else's system and filled their log with "not found" errors.)
+# No default leak sensor: nothing picked and a blank Leak Sensor Device ID
+# means "not configured". (Until v1.10.0 the default was the author's own
+# device ID, which does not exist on anyone else's system.)
 DEFAULT_EMAIL_SUBJECT  = "[URGENT ALERT] Water Leak Detected"
+
+PUSHOVER_PLUGIN_ID  = "io.thechad.indigoplugin.pushover"
+
+POLL_INTERVAL       = 2.0   # seconds between sensor checks
+QUICK_RETEST_DELAY  = 5     # seconds between the first wet reading and the retest
+QUICK_RETEST_COUNT  = 1     # one retest (kept for the start-up line and Plugin Info)
+ALERT_RETRY_BACKOFF = 60    # seconds between delivery retries when a CONFIRMED
+                            # leak's alert could not be delivered (SMTP/Pushover
+                            # down) — keep trying so a real leak is never silently
+                            # dropped, without hammering the channels every tick.
+SENSOR_NOTICE_GAP   = 1800  # at most one "sensor not answering" notice per 30 min
+                            # per sensor, so a sensor that drops in and out cannot
+                            # flood the phone. A drop that outlasts the gap is
+                            # still reported.
+NOT_FOUND_LOG_GAP   = 3600  # repeat the "Leak sensor not found" error at most hourly
+
+STATUS_DEVICE_TYPE  = "leakStatus"
+EVENT_IDS           = ("leakConfirmed", "leakCleared", "sensorNotAnswering", "sensorAnswering")
+STATE_TIME_FORMAT   = "%Y-%m-%d %H:%M:%S"
+
+# Props a Water Leak Status device needs so Indigo gives it a native on/off
+# state (wet = on) and no sensor value. The ConfigUI sets them as hidden
+# fields; deviceStartComm puts them right on a device made any other way.
+STATUS_DEVICE_PROPS = {
+    "SupportsOnState":       True,
+    "SupportsSensorValue":   False,
+    "SupportsStatusRequest": False,
+}
 
 
 def _as_int(value, default):
@@ -141,19 +186,26 @@ def _as_int(value, default):
     except (ValueError, TypeError):
         return default
 
-PUSHOVER_PLUGIN_ID  = "io.thechad.indigoplugin.pushover"
 
-POLL_INTERVAL       = 2.0   # seconds between sensor checks
-QUICK_RETEST_DELAY  = 5     # seconds before confirmation retest
-QUICK_RETEST_COUNT  = 1     # single retest (1 x 5s = 5s confirmation window)
-ALERT_RETRY_BACKOFF = 60    # seconds between delivery retries when a CONFIRMED
-                            # leak's alert could not be delivered (SMTP/Pushover
-                            # down) — keep trying so a real leak is never silently
-                            # dropped, without hammering the channels every tick.
-SENSOR_NOTICE_GAP   = 1800  # at most one "sensor not answering" notice per 30 min,
-                            # so a sensor that drops in and out cannot flood the phone.
-                            # A drop that outlasts the gap is still reported.
-NOT_FOUND_LOG_GAP   = 3600  # repeat the "Leak sensor not found" error at most hourly
+def _parse_ids(value):
+    """Device ids from a list field (indigo.List or list of strings), or from a
+    comma-separated string. Blank and non-numeric entries are dropped; order is
+    kept and duplicates removed."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = value.replace(";", ",").split(",")
+    else:
+        try:
+            items = list(value)
+        except TypeError:
+            items = [value]
+    found = []
+    for item in items:
+        dev_id = _as_int(item, 0)
+        if dev_id > 0 and dev_id not in found:
+            found.append(dev_id)
+    return found
 
 
 def _describe_duration(seconds):
@@ -168,50 +220,157 @@ def _describe_duration(seconds):
     return f"about {int(round(minutes / 60.0))} hours"
 
 
+def _say_clock(when):
+    """A time as a person says it: '3:42pm', '9am', '12:05am'."""
+    hour12 = when.hour % 12 or 12
+    suffix = "am" if when.hour < 12 else "pm"
+    if when.minute == 0:
+        return f"{hour12}{suffix}"
+    return f"{hour12}:{when.minute:02d}{suffix}"
+
+
+def _join_names(names):
+    """'a', 'a and b', 'a, b and c'."""
+    names = [n for n in names if n]
+    if not names:
+        return ""
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _class_is(dev, class_name):
+    """True if dev is an Indigo object of class_name (indigo.SensorDevice etc.).
+    Falls back to the class name where the stand-in has no such class."""
+    cls = getattr(indigo, class_name, None)
+    if isinstance(cls, type):
+        try:
+            if isinstance(dev, cls):
+                return True
+        except TypeError:
+            pass
+    return type(dev).__name__ == class_name
+
+
+class _Watch:
+    """Everything the plugin knows about one watched leak sensor."""
+
+    def __init__(self, dev_id):
+        self.dev_id              = dev_id
+        self.name                = f"sensor {dev_id}"
+        self.last_state          = None    # last wet/dry reading (None = unknown)
+        self.confirm_at          = None    # monotonic time of the retest, while checking
+        self.confirmed           = False   # a leak confirmed and not yet dry again
+        self.leaking_since       = None    # datetime the leak was confirmed
+        self.response_text       = ""      # what the plugin did about it, for the alert
+        self.alert_sent          = False   # True only once an alert has been DELIVERED
+        self.alert_retry_at      = 0.0     # monotonic time of the next delivery retry
+        self.realert_at          = 0.0     # monotonic time of the next re-alert
+        self.offline_since       = None    # monotonic time the sensor went unavailable
+        self.offline_notified    = False   # user told it is down, not yet told it is back
+        self.offline_notice_next = 0.0     # earliest monotonic time for another down notice
+        self.missing             = False   # the id matches no device
+        self.missing_log_next    = 0.0
+
+    @property
+    def not_answering(self):
+        return self.offline_since is not None or self.missing
+
+    def reset_leak(self):
+        self.confirm_at     = None
+        self.confirmed      = False
+        self.leaking_since  = None
+        self.response_text  = ""
+        self.alert_sent     = False
+        self.alert_retry_at = 0.0
+
+
 class Plugin(indigo.PluginBase):
     def __init__(self, pluginId, pluginDisplayName, pluginVersion, pluginPrefs):
         super(Plugin, self).__init__(pluginId, pluginDisplayName, pluginVersion, pluginPrefs)
-        self.debug             = as_bool(pluginPrefs.get("showDebugInfo"), False)
-        self.last_sensor_state = None
-        self.alert_sent        = False   # True only once an alert has been DELIVERED
-        self._alert_retry_at   = 0.0     # monotonic time of the next delivery retry
-        self._realert_at       = 0.0     # monotonic time of the next re-alert (escalation)
-        self.realert_minutes   = _as_int(pluginPrefs.get("reAlertMinutes"), 0)
         self.timestamp_enabled = as_bool(pluginPrefs.get("timestampEnabled"), True)
-
         if install_timestamp_filter:
             self._ts_filter = install_timestamp_filter(self, enabled=self.timestamp_enabled)
         else:
             self._ts_filter = None
 
-        # Sensor-watch bookkeeping (v1.10.0): offline notices, not-found rate limit,
-        # and the once-only "not configured" note.
-        self._offline_since       = None    # monotonic time the sensor went unavailable
-        self._offline_notified    = False   # user told it is down, not yet told it is back
-        self._offline_notice_next = 0.0     # earliest monotonic time for another down notice
-        self._sensor_missing      = False
-        self._missing_log_next    = 0.0
-        self._config_note_logged  = False
-
-        # Resolve config: IndigoSecrets first, then PluginConfig. A blank sensor
-        # ID resolves to 0, which means "not configured" (no personal default).
-        self._sensor_id_raw = pluginPrefs.get("leakSensorId", "")
-        self.leak_sensor_id = _as_int(self._sensor_id_raw, 0)
-        self.email_to       = _SECRETS_EMAIL or pluginPrefs.get("alertEmail", "")
-        self.email_subject  = pluginPrefs.get("alertSubject", "") or DEFAULT_EMAIL_SUBJECT
+        self.watches             = {}    # sensor id -> _Watch
+        self.status_devices      = {}    # Water Leak Status device id -> sensor id (0 = all)
+        self.event_triggers      = {}    # trigger id -> trigger, from triggerStartProcessing
+        self._status_written     = {}    # status device id -> {state: value} last written
+        self._config_note_logged = False
+        self.shutoff_device_id   = 0
+        self._load_prefs(pluginPrefs, first_load=True)
 
         if not self.email_to:
             self.logger.error(
                 "No alert email configured. Set WATERLEAK_ALERT_EMAIL in IndigoSecrets.py "
                 "OR fill in the Alert Email field via Plugins -> Water Leak Monitor -> Configure."
             )
-
         # Startup banner moved to showPluginInfo on demand (revised 25-May-2026 per Jay).
 
+    # ----------------------------------------------------------------
+    # Settings
+    # ----------------------------------------------------------------
+
+    def _load_prefs(self, prefs, first_load=False):
+        """Read every setting from the plugin prefs or a saved Configure dialog.
+        Every number is coerced and guarded: a blank or junk field never raises."""
+        self.debug             = as_bool(prefs.get("showDebugInfo"), False)
+        self._sensor_id_raw    = prefs.get("leakSensorId", "")
+        self.leak_sensor_id    = _as_int(self._sensor_id_raw, 0)     # the 1.10 single-sensor box
+        self.picked_sensor_ids = _parse_ids(prefs.get("leakSensorIds"))
+        self.email_to          = _SECRETS_EMAIL or prefs.get("alertEmail", "")
+        self.email_subject     = prefs.get("alertSubject", "") or DEFAULT_EMAIL_SUBJECT
+        self.realert_minutes   = max(0, _as_int(prefs.get("reAlertMinutes"), 0))
+        new_shutoff            = max(0, _as_int(prefs.get("shutoffDeviceId"), 0))
+        command                = str(prefs.get("shutoffCommand", "off") or "off").strip().lower()
+        self.shutoff_command   = "on" if command == "on" else "off"
+        self.response_action_group_id = max(0, _as_int(prefs.get("responseActionGroupId"), 0))
+        if new_shutoff and new_shutoff != self.shutoff_device_id and not first_load:
+            # The shut-off response uses Indigo's own on/off commands, but it has
+            # not yet been run against a real valve (standing rule, 07-12-2026).
+            self.logger.info(
+                "The shut-off response has not yet been proven with a real valve. It sends "
+                "Indigo's ordinary on or off command, so check it once by hand, and please "
+                "report how it went on the plugin's GitHub page."
+            )
+        self.shutoff_device_id = new_shutoff
+        self._sync_watches()
+
+    def _watched_ids(self):
+        """Every sensor to watch: the Configure pick list, the old single-sensor
+        box, and any sensor a Water Leak Status device names."""
+        ids = list(self.picked_sensor_ids)
+        if self.leak_sensor_id > 0 and self.leak_sensor_id not in ids:
+            ids.append(self.leak_sensor_id)
+        for sensor_id in self.status_devices.values():
+            if sensor_id and sensor_id not in ids:
+                ids.append(sensor_id)
+        return ids
+
+    def _sync_watches(self):
+        """Make self.watches match the settings: add new sensors, drop old ones.
+        A sensor that stays keeps its record, so a settings save mid-leak does
+        not re-alert or forget an offline notice."""
+        wanted = self._watched_ids()
+        for dev_id in list(self.watches):
+            if dev_id not in wanted:
+                del self.watches[dev_id]
+        for dev_id in wanted:
+            if dev_id not in self.watches:
+                self.watches[dev_id] = _Watch(dev_id)
+        if wanted:
+            self._config_note_logged = False
+
     def startup(self):
-        self.logger.info(f"Water Leak Monitor started — sensor ID: {self.leak_sensor_id or '(none chosen)'}")
-        self.logger.info(f"Poll interval: {POLL_INTERVAL}s | Retests: {QUICK_RETEST_COUNT} x {QUICK_RETEST_DELAY}s")
-        self.logger.info(f"Alert email: {self.email_to or '(not set)'}")
+        count = len(self.watches)
+        if count:
+            self.logger.info(
+                f"Water Leak Monitor started, watching {count} leak sensor"
+                f"{'' if count == 1 else 's'}")
+        else:
+            self.logger.info("Water Leak Monitor started, no leak sensor chosen yet")
 
     def shutdown(self):
         self.logger.info("Water Leak Monitor stopped")
@@ -219,21 +378,162 @@ class Plugin(indigo.PluginBase):
     def closedPrefsConfigUi(self, valuesDict, userCancelled):
         if userCancelled:
             return
-        self.debug           = as_bool(valuesDict.get("showDebugInfo"), False)
-        new_sensor_id        = _as_int(valuesDict.get("leakSensorId"), 0)
-        if new_sensor_id != self.leak_sensor_id:
-            # A different sensor: forget the old one's offline history.
-            self._offline_since    = None
-            self._offline_notified = False
-        self._sensor_id_raw      = valuesDict.get("leakSensorId", "")
-        self.leak_sensor_id      = new_sensor_id
-        self._sensor_missing     = False
-        self._missing_log_next   = 0.0
         self._config_note_logged = False
-        self.email_to        = _SECRETS_EMAIL or valuesDict.get("alertEmail", "")
-        self.email_subject   = valuesDict.get("alertSubject", "") or DEFAULT_EMAIL_SUBJECT
-        self.realert_minutes = _as_int(valuesDict.get("reAlertMinutes"), 0)
+        self._load_prefs(valuesDict)
+        for watch in self.watches.values():
+            watch.missing_log_next = 0.0
         self.logger.info("Plugin configuration updated")
+
+    # ----------------------------------------------------------------
+    # Lists for the dialogs
+    # ----------------------------------------------------------------
+
+    def _sensor_candidates(self):
+        """Devices that could be leak sensors: any sensor-class device, or any
+        device with a Zigbee2MQTT waterLeak state. Never this plugin's own."""
+        found = []
+        for dev in indigo.devices:
+            dev = indigo.devices[dev] if isinstance(dev, int) else dev
+            if getattr(dev, "pluginId", "") == self.pluginId:
+                continue
+            states = getattr(dev, "states", {}) or {}
+            if _class_is(dev, "SensorDevice") or "waterLeak" in states:
+                found.append((str(dev.id), dev.name))
+        return sorted(found, key=lambda pair: pair[1].lower())
+
+    def leakSensorChoices(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Configure: every device that could be a leak sensor."""
+        return self._sensor_candidates()
+
+    def sensorFilterChoices(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Status device and event dialogs: 'all' (value "0") or one sensor."""
+        first = "Every watched sensor" if filter == "all" else "Any watched sensor"
+        return [("0", first)] + self._sensor_candidates()
+
+    def shutoffDeviceChoices(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Configure: relays and dimmers (valves, plugs) that can be turned off."""
+        found = []
+        for dev in indigo.devices:
+            dev = indigo.devices[dev] if isinstance(dev, int) else dev
+            if getattr(dev, "pluginId", "") == self.pluginId:
+                continue
+            if _class_is(dev, "RelayDevice") or _class_is(dev, "DimmerDevice"):
+                found.append((str(dev.id), dev.name))
+        found.sort(key=lambda pair: pair[1].lower())
+        return [("0", "Nothing")] + found
+
+    def actionGroupChoices(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Configure: action groups to run on a confirmed leak."""
+        found = []
+        for ag in indigo.actionGroups:
+            ag = indigo.actionGroups[ag] if isinstance(ag, int) else ag
+            found.append((str(ag.id), ag.name))
+        found.sort(key=lambda pair: pair[1].lower())
+        return [("0", "None")] + found
+
+    # ----------------------------------------------------------------
+    # Water Leak Status devices and trigger events
+    # ----------------------------------------------------------------
+
+    def deviceStartComm(self, dev):
+        if dev.deviceTypeId != STATUS_DEVICE_TYPE:
+            return
+        props = dev.pluginProps
+        wrong = {k: v for k, v in STATUS_DEVICE_PROPS.items() if props.get(k) != v}
+        if wrong:
+            # Indigo restarts the device after a props change, which calls this
+            # again with the props right, so nothing else happens on this pass.
+            props.update(wrong)
+            dev.replacePluginPropsOnServer(props)
+            return
+        self.status_devices[dev.id] = max(0, _as_int(props.get("sensorId"), 0))
+        self._status_written.pop(dev.id, None)
+        self._sync_watches()
+
+    def deviceStopComm(self, dev):
+        if self.status_devices.pop(dev.id, None) is not None:
+            self._status_written.pop(dev.id, None)
+            self._sync_watches()
+
+    def triggerStartProcessing(self, trigger):
+        self.event_triggers[trigger.id] = trigger
+
+    def triggerStopProcessing(self, trigger):
+        self.event_triggers.pop(trigger.id, None)
+
+    def _fire_event(self, event_id, sensor_id):
+        """Run every enabled trigger for this event whose sensor choice is
+        'any watched sensor' (0) or this sensor."""
+        for trigger in list(self.event_triggers.values()):
+            if trigger.pluginTypeId != event_id:
+                continue
+            wanted = _as_int(trigger.pluginProps.get("sensorId"), 0)
+            if wanted and wanted != sensor_id:
+                continue
+            try:
+                indigo.trigger.execute(trigger)
+            except Exception as exc:
+                self.logger.error(f"Could not run trigger '{trigger.name}': {exc}")
+
+    def _status_ids_for(self, sensor_id):
+        """Status devices that show this sensor (their own sensor, or all)."""
+        return [dev_id for dev_id, wanted in self.status_devices.items()
+                if wanted in (0, sensor_id)]
+
+    def _write_status(self, dev_id, values):
+        """Write only the states that changed since the last write, so SQL
+        Logger gets no row for a value that did not move."""
+        written = self._status_written.setdefault(dev_id, {})
+        changed = [{"key": k, "value": v} for k, v in values.items() if written.get(k) != v]
+        if not changed:
+            return
+        try:
+            indigo.devices[dev_id].updateStatesOnServer(changed)
+            written.update({item["key"]: item["value"] for item in changed})
+        except Exception as exc:
+            self.logger.error(f"Could not update Water Leak Status device {dev_id}: {exc}")
+
+    def _record_event_on_devices(self, watch, values):
+        """Event-time states (last leak, last cleared) on every status device
+        that shows this sensor."""
+        for dev_id in self._status_ids_for(watch.dev_id):
+            self._write_status(dev_id, values)
+
+    def _update_status_devices(self):
+        """The live summary on each Water Leak Status device."""
+        for dev_id, wanted in list(self.status_devices.items()):
+            if wanted:
+                watches = [self.watches[wanted]] if wanted in self.watches else []
+            else:
+                watches = list(self.watches.values())
+            leaking  = [w for w in watches if w.confirmed]
+            checking = [w for w in watches if w.confirm_at is not None and not w.confirmed]
+            silent   = [w for w in watches if w.not_answering]
+            if leaking:
+                status = "leak"
+            elif checking:
+                status = "checking"
+            elif silent:
+                status = "not answering"
+            elif not watches:
+                status = "no sensor"
+            else:
+                status = "dry"
+            starts = [w.leaking_since for w in leaking if w.leaking_since]
+            self._write_status(dev_id, {
+                "onOffState":          bool(leaking),
+                "status":              status,
+                "leakCount":           len(leaking),
+                "leakingSensors":      _join_names([w.name for w in leaking]),
+                "leakingSince":        min(starts).strftime(STATE_TIME_FORMAT) if starts else "",
+                "sensorsWatched":      len(watches),
+                "sensorsNotAnswering": len(silent),
+                "notAnsweringSensors": _join_names([w.name for w in silent]),
+            })
+
+    # ----------------------------------------------------------------
+    # The watch loop
+    # ----------------------------------------------------------------
 
     def runConcurrentThread(self):
         try:
@@ -250,9 +550,20 @@ class Plugin(indigo.PluginBase):
         except self.StopThread:
             pass
 
-    # ----------------------------------------------------------------
-    # Sensor monitoring
-    # ----------------------------------------------------------------
+    def _check_leak_sensor(self):
+        """One tick: check every watched sensor, then refresh the status devices.
+        One sensor's fault cannot stop the others being watched."""
+        if not self.watches:
+            self._note_unconfigured()
+        for watch in list(self.watches.values()):
+            try:
+                self._check_one(watch)
+            except self.StopThread:
+                raise
+            except Exception as exc:
+                self.logger.error(f"Checking leak sensor '{watch.name}' failed: {exc}", exc_info=True)
+        if self.status_devices:
+            self._update_status_devices()
 
     def _leak_state(self, sensor):
         """Read the sensor's leak state. Prefers the Zigbee2MQTT 'waterLeak'
@@ -274,44 +585,44 @@ class Plugin(indigo.PluginBase):
         return ""
 
     def _note_unconfigured(self):
-        """No usable sensor ID: say so ONCE (per start or settings save)."""
+        """No usable sensor: say so ONCE (per start or settings save)."""
         if self._config_note_logged:
             return
         self._config_note_logged = True
         raw = str(self._sensor_id_raw or "").strip()
-        if raw:
+        if raw and not self.leak_sensor_id:
             self.logger.warning(
                 f"Leak Sensor Device ID '{raw}' is not a number, so no leak sensor is being "
-                f"watched. Paste the sensor's ID in Plugins -> Water Leak Monitor -> Configure."
+                f"watched. Pick your sensors in Plugins -> Water Leak Monitor -> Configure."
             )
         else:
             self.logger.info(
-                "No leak sensor chosen yet, so nothing is being watched. Paste the sensor's ID "
-                "into Leak Sensor Device ID in Plugins -> Water Leak Monitor -> Configure."
+                "No leak sensor chosen yet, so nothing is being watched. Pick your sensors "
+                "in Plugins -> Water Leak Monitor -> Configure."
             )
 
-    def _note_sensor_missing(self):
+    def _note_sensor_missing(self, watch):
         """The configured ID matches no device. Rate-limited ERROR."""
-        self._sensor_missing = True
+        watch.missing = True
         now = _time.monotonic()
-        if now < self._missing_log_next:
+        if now < watch.missing_log_next:
             return
-        self._missing_log_next = now + NOT_FOUND_LOG_GAP
+        watch.missing_log_next = now + NOT_FOUND_LOG_GAP
         self.logger.error(
-            f"Leak sensor not found (ID: {self.leak_sensor_id}) — nothing is being watched. "
-            f"Check Leak Sensor Device ID in Configure. (Repeats hourly until fixed.)"
+            f"Leak sensor not found (ID: {watch.dev_id}) — it is not being watched. "
+            f"Check the sensors chosen in Configure. (Repeats hourly until fixed.)"
         )
 
-    def _note_sensor_unavailable(self, sensor, reason):
+    def _note_sensor_unavailable(self, watch, sensor, reason):
         """The sensor is in error or disabled. Tell the user once (WARNING +
-        Pushover/email), no more than once per SENSOR_NOTICE_GAP."""
+        Pushover/email + trigger), no more than once per SENSOR_NOTICE_GAP."""
         now = _time.monotonic()
-        if self._offline_since is None:
-            self._offline_since = now
-        if self._offline_notified or now < self._offline_notice_next:
+        if watch.offline_since is None:
+            watch.offline_since = now
+        if watch.offline_notified or now < watch.offline_notice_next:
             return
-        self._offline_notified    = True
-        self._offline_notice_next = now + SENSOR_NOTICE_GAP
+        watch.offline_notified    = True
+        watch.offline_notice_next = now + SENSOR_NOTICE_GAP
         self.logger.warning(
             f"Leak sensor '{sensor.name}' is not answering ({reason}) — a leak cannot be "
             f"seen until it is back"
@@ -322,143 +633,214 @@ class Plugin(indigo.PluginBase):
             f"it is wet. Indigo shows it as \"{reason}\". You will get another message "
             f"when it is back.",
         )
+        self._fire_event("sensorNotAnswering", watch.dev_id)
 
-    def _note_sensor_back(self, sensor):
+    def _note_sensor_back(self, watch, sensor):
         """The sensor answers again after being unavailable. If the user was
-        told it was down, tell them it is back (INFO + Pushover/email)."""
-        if self._offline_since is None:
+        told it was down, tell them it is back (INFO + Pushover/email + trigger)."""
+        if watch.offline_since is None:
             return
-        away = _time.monotonic() - self._offline_since
-        self._offline_since = None
-        if not self._offline_notified:
+        away = _time.monotonic() - watch.offline_since
+        watch.offline_since = None
+        if not watch.offline_notified:
             self.logger.debug(f"Leak sensor '{sensor.name}' answered again after a short drop")
             return
-        self._offline_notified = False
+        watch.offline_notified = False
         self.logger.info(f"Leak sensor '{sensor.name}' is answering again — watching resumed")
         self._send_status_notice(
             "Leak sensor back",
             f"{sensor.name} is answering again after {_describe_duration(away)}, and "
             f"Water Leak Monitor is watching it once more.",
         )
+        self._fire_event("sensorAnswering", watch.dev_id)
 
-    def _check_leak_sensor(self):
-        """Check sensor state; confirm + alert on a leak, retrying delivery if
-        a confirmed alert could not be sent."""
-        if not self.leak_sensor_id:
-            self._note_unconfigured()
-            return
+    def _check_one(self, watch):
+        """Check one sensor; confirm, respond and alert on a leak, retrying
+        delivery if a confirmed alert could not be sent."""
         try:
-            sensor = indigo.devices[self.leak_sensor_id]
+            sensor = indigo.devices[watch.dev_id]
         except KeyError:
-            self._note_sensor_missing()
+            if watch.confirmed or watch.confirm_at is not None:
+                watch.reset_leak()
+            watch.last_state = None
+            self._note_sensor_missing(watch)
             return
-        if self._sensor_missing:
-            self._sensor_missing   = False
-            self._missing_log_next = 0.0
-            self.logger.info(f"Leak sensor found again (ID: {self.leak_sensor_id}) — watching resumed")
+        watch.name = sensor.name
+        if watch.missing:
+            watch.missing          = False
+            watch.missing_log_next = 0.0
+            self.logger.info(f"Leak sensor found again (ID: {watch.dev_id}) — watching resumed")
 
         reason = self._unavailable_reason(sensor)
         if reason:
-            if self.alert_sent or self.last_sensor_state:
-                self.logger.debug("Sensor unavailable — resetting leak state")
-            self.alert_sent        = False
-            self.last_sensor_state = None
-            self._note_sensor_unavailable(sensor, reason)
+            if watch.alert_sent or watch.last_state:
+                self.logger.debug(f"Sensor '{sensor.name}' unavailable — resetting leak state")
+            # Not known to be dry, so no "cleared" event; when it answers again
+            # still wet, the leak is confirmed and alerted afresh.
+            watch.reset_leak()
+            watch.last_state = None
+            self._note_sensor_unavailable(watch, sensor, reason)
             return
-        self._note_sensor_back(sensor)
+        self._note_sensor_back(watch, sensor)
 
-        current_state = self._leak_state(sensor)
-
-        if not current_state:
-            if self.last_sensor_state:
-                self.logger.info("Leak sensor cleared")
-            self.alert_sent        = False
-            self._alert_retry_at   = 0.0
-            self.last_sensor_state = False
+        if not self._leak_state(sensor):
+            if watch.confirmed:
+                self._leak_cleared(watch)
+            elif watch.last_state:
+                self.logger.info(f"Leak sensor '{sensor.name}' cleared")
+            watch.reset_leak()
+            watch.last_state = False
             return
 
-        # Leak is currently active. Attempt to alert until an alert is actually
-        # DELIVERED (alert_sent). This covers both first detection and retrying
-        # a confirmed leak whose delivery failed — a real leak is never dropped.
-        if not self.alert_sent and _time.monotonic() >= self._alert_retry_at:
-            if not self.last_sensor_state:
-                self.logger.warning("[!] LEAK DETECTED — starting confirmation process")
-            if self._quick_confirm_leak():
-                delivered = self._send_alerts(sensor.name)
-                if delivered:
-                    self.alert_sent  = True
-                    self._realert_at = _time.monotonic() + self.realert_minutes * 60
-                else:
-                    # Confirmed leak, but nothing was delivered — keep trying.
-                    self._alert_retry_at = _time.monotonic() + ALERT_RETRY_BACKOFF
-                    self.logger.error(
-                        f"[!] LEAK CONFIRMED but NO alert could be delivered — "
-                        f"retrying in {ALERT_RETRY_BACKOFF}s"
-                    )
-            # If _quick_confirm_leak() was a false alarm we simply do not latch;
-            # last_sensor_state below stays in step so a genuine re-trigger works.
+        now = _time.monotonic()
+        if not watch.confirmed:
+            if watch.confirm_at is None:
+                self.logger.warning(
+                    f"[!] LEAK DETECTED at {sensor.name} — checking again in "
+                    f"{QUICK_RETEST_DELAY}s before alerting")
+                watch.confirm_at = now + QUICK_RETEST_DELAY
+            if now >= watch.confirm_at:
+                watch.confirm_at = None
+                if self._quick_confirm_leak(watch):
+                    self._leak_confirmed(watch)
+                # A false alarm does not latch: if the sensor still reads wet on
+                # the next tick, a fresh confirmation starts, so a leak that
+                # flickered dry at the retest is still caught.
 
-        elif self.alert_sent and self.realert_minutes > 0 and _time.monotonic() >= self._realert_at:
+        if watch.confirmed and not watch.alert_sent and now >= watch.alert_retry_at:
+            if self._send_alerts(watch):
+                watch.alert_sent = True
+                watch.realert_at = _time.monotonic() + self.realert_minutes * 60
+            else:
+                # Confirmed leak, but nothing was delivered — keep trying.
+                watch.alert_retry_at = _time.monotonic() + ALERT_RETRY_BACKOFF
+                self.logger.error(
+                    f"[!] LEAK CONFIRMED at {sensor.name} but NO alert could be delivered — "
+                    f"retrying in {ALERT_RETRY_BACKOFF}s"
+                )
+        elif watch.alert_sent and self.realert_minutes > 0 and now >= watch.realert_at:
             # Escalation: the leak is still active and was already alerted —
             # re-notify every reAlertMinutes so a persisting flood keeps nagging.
             self.logger.warning(f"[!] LEAK STILL ACTIVE — re-alerting ({sensor.name})")
-            self._send_alerts(sensor.name)
-            self._realert_at = _time.monotonic() + self.realert_minutes * 60
+            self._send_alerts(watch, still=True)
+            watch.realert_at = _time.monotonic() + self.realert_minutes * 60
 
-        self.last_sensor_state = current_state
+        watch.last_state = True
 
-    def _quick_confirm_leak(self):
-        """Retest sensor QUICK_RETEST_COUNT times to rule out false alarms."""
-        self.logger.info(f"Performing {QUICK_RETEST_COUNT} confirmation retests...")
-
-        for test_num in range(1, QUICK_RETEST_COUNT + 1):
-            self.logger.info(f"Retest {test_num}/{QUICK_RETEST_COUNT} in {QUICK_RETEST_DELAY}s...")
-            self.sleep(QUICK_RETEST_DELAY)
-
-            try:
-                sensor = indigo.devices[self.leak_sensor_id]
-                # The same test as the main loop (v1.10.2): an error OR a
-                # disabled sensor. Only the error was checked here, so a sensor
-                # disabled during the 5 s window was still read as live.
-                reason = self._unavailable_reason(sensor)
-                if reason:
-                    self.logger.info(f"Sensor unavailable on retest {test_num} "
-                                     f"({reason}) — cancelling")
-                    return False
-                if not self._leak_state(sensor):
-                    self.logger.info(f"Leak cleared on retest {test_num} — false alarm")
-                    return False
-            except Exception as exc:
-                self.logger.error(f"Error during retest {test_num}: {exc}")
+    def _quick_confirm_leak(self, watch):
+        """The retest, QUICK_RETEST_DELAY after the first wet reading: read the
+        sensor once more. Unavailable or dry means no leak (yet)."""
+        try:
+            sensor = indigo.devices[watch.dev_id]
+            # The same test as the main loop (v1.10.2): an error OR a
+            # disabled sensor.
+            reason = self._unavailable_reason(sensor)
+            if reason:
+                self.logger.info(f"Sensor '{sensor.name}' unavailable on the retest "
+                                 f"({reason}) — cancelling")
                 return False
-
-        self.logger.error("[!] LEAK CONFIRMED after retests")
+            if not self._leak_state(sensor):
+                self.logger.info(f"Leak at '{sensor.name}' cleared on the retest — false alarm")
+                return False
+        except Exception as exc:
+            self.logger.error(f"Error during the leak retest: {exc}")
+            return False
+        self.logger.error(f"[!] LEAK CONFIRMED at {watch.name} after the retest")
         return True
+
+    def _leak_confirmed(self, watch):
+        """A confirmed leak: latch it, respond, record it and run the triggers.
+        Alerts are sent by the caller (and retried until delivered)."""
+        watch.confirmed     = True
+        watch.leaking_since = datetime.now()
+        watch.response_text = self._run_response(watch)
+        self._record_event_on_devices(watch, {
+            "lastLeakSensor": watch.name,
+            "lastLeakTime":   watch.leaking_since.strftime(STATE_TIME_FORMAT),
+        })
+        self._fire_event("leakConfirmed", watch.dev_id)
+
+    def _leak_cleared(self, watch):
+        """A confirmed leak now reads dry."""
+        self.logger.info(f"Leak sensor '{watch.name}' is dry again")
+        self._record_event_on_devices(watch, {
+            "lastClearedTime": datetime.now().strftime(STATE_TIME_FORMAT),
+        })
+        self._fire_event("leakCleared", watch.dev_id)
+
+    def _run_response(self, watch):
+        """On a confirmed leak: turn the shut-off device off (or on) and run the
+        action group, if set. Returns a sentence saying what was done, for the
+        alert, or "" if nothing was set up. Never re-opens anything."""
+        said = []
+        if self.shutoff_device_id:
+            try:
+                target = indigo.devices[self.shutoff_device_id]
+                if self.shutoff_command == "on":
+                    indigo.device.turnOn(target.id)
+                    verb = "turned on"
+                else:
+                    indigo.device.turnOff(target.id)
+                    verb = "turned off"
+                self.logger.warning(f"Leak at {watch.name}: {target.name} {verb}")
+                said.append(f"{target.name} has been {verb}.")
+            except Exception as exc:
+                self.logger.error(f"Leak at {watch.name}: could not switch the shut-off device "
+                                  f"({self.shutoff_device_id}): {exc}")
+                said.append("The plugin tried to switch the shut-off device and could not, "
+                            "so check it now.")
+        if self.response_action_group_id:
+            try:
+                group = indigo.actionGroups[self.response_action_group_id]
+                indigo.actionGroup.execute(group.id)
+                self.logger.warning(f"Leak at {watch.name}: action group '{group.name}' run")
+                said.append(f"The action group {group.name} has been run.")
+            except Exception as exc:
+                self.logger.error(f"Leak at {watch.name}: could not run the action group "
+                                  f"({self.response_action_group_id}): {exc}")
+                said.append("The plugin tried to run its action group and could not.")
+        return " ".join(said)
 
     # ----------------------------------------------------------------
     # Alerting
     # ----------------------------------------------------------------
 
-    def _send_alerts(self, location):
-        """Send Email+ and Pushover alerts. Returns True if AT LEAST ONE channel
-        delivered, so the caller only latches the alert on a real delivery."""
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        email_ok = self._send_email(timestamp, location)
-        push_ok  = self._send_pushover(timestamp, location)
+    def _compose_alert(self, location, found_at=None, response="", still=False, test=False):
+        """(title, body) in plain sentences."""
+        when = found_at or datetime.now()
+        if test:
+            title = "Water leak test"
+            body = (f"This is a test of the leak alert for {location}. If you can read it, "
+                    f"leak alerts reach you.")
+        elif still:
+            title = f"Still a water leak at {location}"
+            body = (f"{location} is still wet. The leak was found at {_say_clock(when)}, "
+                    f"{_describe_duration((datetime.now() - when).total_seconds())} ago.")
+        else:
+            title = f"Water leak at {location}"
+            body = (f"{location} found water at {_say_clock(when)} and was still wet when "
+                    f"checked again {QUICK_RETEST_DELAY} seconds later, so this is a real "
+                    f"leak, not a splash.")
+        if response:
+            body = f"{body} {response}"
+        return title, body
+
+    def _send_alerts(self, watch, still=False):
+        """Send Email+ and Pushover alerts for a leak. Returns True if AT LEAST
+        ONE channel delivered, so the caller only latches on a real delivery."""
+        title, body = self._compose_alert(watch.name, watch.leaking_since,
+                                          watch.response_text, still=still)
+        email_ok = self._send_email(body)
+        push_ok  = self._send_pushover(title, body)
         return email_ok or push_ok
 
-    def _send_email(self, timestamp, location):
+    def _send_email(self, body):
         """Send alert via indigo.server.sendEmailTo (uses first SMTP device).
         Returns True on success, False on any failure."""
         if not self.email_to:
             self.logger.error("Cannot send leak alert email — no recipient configured")
             return False
         try:
-            body = (
-                f"LEAK DETECTED at {location}\n"
-                f"Time: {timestamp}\n"
-                f"Status: ACTIVE"
-            )
             indigo.server.sendEmailTo(self.email_to, subject=self.email_subject, body=body)
             self.logger.info("[OK] Email alert sent")
             return True
@@ -466,7 +848,7 @@ class Plugin(indigo.PluginBase):
             self.logger.error(f"Failed to send email: {exc}")
             return False
 
-    def _send_pushover(self, timestamp, location):
+    def _send_pushover(self, title, body):
         """Send alert via Pushover plugin. Returns True on success, False on any
         failure (plugin missing/disabled, or the send raised)."""
         try:
@@ -475,8 +857,8 @@ class Plugin(indigo.PluginBase):
                 self.logger.warning("Pushover plugin not available — skipping push alert")
                 return False
             pushover.executeAction("send", props={
-                "msgTitle":    "[URGENT] Water Leak",
-                "msgBody":     f"LEAK DETECTED at {location}\nTime: {timestamp}",
+                "msgTitle":    title,
+                "msgBody":     body,
                 "msgPriority": "1",
                 "msgSound":    "vibrate",
             })
@@ -517,34 +899,47 @@ class Plugin(indigo.PluginBase):
     # Menu handlers
     # ----------------------------------------------------------------
 
+    def _sensor_name(self, dev_id):
+        try:
+            return indigo.devices[dev_id].name
+        except KeyError:
+            return f"sensor {dev_id}"
+
     def sendTestAlert(self, valuesDict=None, typeId=None):
         """Menu: Send Test Alert — fires the Pushover + email path so the user
         can confirm delivery works WITHOUT waiting for a real leak."""
-        try:
-            name = indigo.devices[self.leak_sensor_id].name if self.leak_sensor_id else "your leak sensor"
-        except KeyError:
-            name = f"sensor {self.leak_sensor_id}"
+        ids  = self._watched_ids()
+        name = self._sensor_name(ids[0]) if ids else "your leak sensor"
         self.logger.info("Sending TEST leak alert (Pushover + email) ...")
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        email_ok = self._send_email(ts, f"{name} (TEST)")
-        push_ok  = self._send_pushover(ts, f"{name} (TEST)")
+        title, body = self._compose_alert(f"{name} (TEST)", test=True)
+        email_ok = self._send_email(body)
+        push_ok  = self._send_pushover(title, body)
         if email_ok or push_ok:
             self.logger.info(f"[OK] Test alert delivered — email={email_ok} pushover={push_ok}")
         else:
             self.logger.error("Test alert FAILED on BOTH channels — check email + Pushover config")
 
     def showPluginInfo(self, valuesDict=None, typeId=None):
-        if not self.leak_sensor_id:
-            sensor_line = "none chosen yet"
-        else:
+        extras = []
+        ids = self._watched_ids()
+        if not ids:
+            extras.append(("Leak sensors:", "none chosen yet"))
+        for number, dev_id in enumerate(ids, 1):
             try:
-                sensor  = indigo.devices[self.leak_sensor_id]
-                sk      = "waterLeak" if "waterLeak" in sensor.states else "onOffState"
-                sensor_line = f"{sensor.name} (ID {self.leak_sensor_id}, state '{sk}')"
+                sensor = indigo.devices[dev_id]
+                key    = "waterLeak" if "waterLeak" in sensor.states else "onOffState"
+                line   = f"{sensor.name} (ID {dev_id}, state '{key}')"
             except KeyError:
-                sensor_line = f"ID {self.leak_sensor_id} — NOT FOUND"
-        extras = [
-            ("Monitored sensor:",  sensor_line),
+                line = f"ID {dev_id} — NOT FOUND"
+            extras.append((f"Leak sensor {number}:", line))
+        if self.shutoff_device_id:
+            shutoff = f"turn {self.shutoff_command} {self._sensor_name(self.shutoff_device_id)}"
+        else:
+            shutoff = "nothing"
+        extras += [
+            ("On a leak:",         shutoff),
+            ("Action group:",      str(self.response_action_group_id or "none")),
+            ("Status devices:",    str(len(self.status_devices))),
             ("Alert email:",       self.email_to or "(not set)"),
             ("Re-alert every:",    f"{self.realert_minutes} min" if self.realert_minutes > 0 else "off"),
             ("Timestamps in Log:", "ON" if self.timestamp_enabled else "OFF"),

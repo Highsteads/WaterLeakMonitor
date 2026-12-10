@@ -142,32 +142,56 @@ def test_debug_pref_from_the_configure_dialog(monkeypatch):
     assert plugin.debug is False
 
 
-# ── the confirmation retest (v1.10.2) ───────────────────────────────────────
+# ── the confirmation retest (v1.10.2; non-blocking since 1.11.0) ───────────
+
+def _clocked(monkeypatch):
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(wlm._time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(wlm, "QUICK_RETEST_DELAY", 5)
+    return clock
+
+
+def _lose(sensor, change):
+    if change == "disabled":
+        sensor.enabled = False
+    else:
+        sensor.errorState = change
+
 
 @pytest.mark.parametrize("change", ["disabled", "bridge down", "offline"])
-def test_a_sensor_lost_during_the_retest_cancels_the_alert(setup, change):
-    """The retest uses the same test as the main loop: an error OR disabled.
-    Before 1.10.2 a sensor disabled in the 5 s window still confirmed a leak."""
+def test_a_sensor_lost_during_the_retest_cancels_the_alert(setup, monkeypatch, change):
+    """Lost in the 5 s window: no leak alert. Before 1.10.2 a sensor disabled
+    in the window still confirmed a leak."""
     plugin, sensor, pushover = setup
+    clock = _clocked(monkeypatch)
     sensor.states["waterLeak"] = True
-
-    def lose_it(_seconds):
-        if change == "disabled":
-            sensor.enabled = False
-        else:
-            sensor.errorState = change
-    plugin.sleep = lose_it
+    plugin._check_leak_sensor()                     # wet: the retest is due in 5 s
+    _lose(sensor, change)
+    clock["t"] += 6
     plugin._check_leak_sensor()
     assert _urgent_alerts(pushover) == []
-    assert plugin.alert_sent is False
+    assert plugin.watches[SENSOR_ID].alert_sent is False
+    assert plugin.watches[SENSOR_ID].confirmed is False
 
 
-def test_after_a_cancelled_retest_the_user_is_told_it_is_not_answering(setup):
+@pytest.mark.parametrize("change", ["disabled", "bridge down", "offline"])
+def test_the_retest_itself_refuses_an_unavailable_sensor(setup, change):
+    """The retest reads with the same test as the main loop: error OR disabled."""
     plugin, sensor, pushover = setup
     sensor.states["waterLeak"] = True
-    plugin.sleep = lambda _s: setattr(sensor, "enabled", False)
+    _lose(sensor, change)
+    assert plugin._quick_confirm_leak(plugin.watches[SENSOR_ID]) is False
+
+
+def test_after_a_cancelled_retest_the_user_is_told_it_is_not_answering(setup, monkeypatch):
+    plugin, sensor, pushover = setup
+    clock = _clocked(monkeypatch)
+    sensor.states["waterLeak"] = True
     plugin._check_leak_sensor()
-    plugin._check_leak_sensor()          # the next tick sees it disabled
+    sensor.enabled = False
+    clock["t"] += 6
+    plugin._check_leak_sensor()
+    plugin._check_leak_sensor()
     titles = [c.kwargs["props"]["msgTitle"] for c in pushover.executeAction.call_args_list]
     assert titles == ["Leak sensor not answering"]
 

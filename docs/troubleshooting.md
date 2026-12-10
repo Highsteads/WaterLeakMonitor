@@ -1,6 +1,6 @@
 ---
 title: When something goes wrong
-nav_order: 7
+nav_order: 8
 ---
 
 # When something goes wrong
@@ -9,14 +9,14 @@ Each section starts with what you see, then what it means and what to do.
 
 ## The log says "No leak sensor chosen yet"
 
-The **Leak Sensor Device ID** box is empty, so nothing is being watched. Right-click your leak sensor in Indigo's main window, choose **Copy ID**, and paste the number into **Plugins → Water Leak Monitor → Configure → Leak Sensor Device ID**.
+No sensor is chosen, so nothing is being watched. Open **Plugins → Water Leak Monitor → Configure** and pick your sensors in **Leak sensors**.
 
 ## The log says "Leak sensor not found"
 
-The number in **Leak Sensor Device ID** does not match any device in Indigo, so nothing is being watched. The red line comes back once an hour until you put it right.
+One of the sensors the plugin was told to watch no longer exists in Indigo, so it is not being watched. The line gives its ID number and comes back once an hour until you put it right. The other sensors are still watched.
 
-- Right-click your leak sensor in Indigo's main window, choose **Copy ID**, and paste the number into **Plugins → Water Leak Monitor → Configure → Leak Sensor Device ID**.
-- If you deleted the sensor and added it again, it has a new ID number, so copy the new one.
+- If the number is in **Also watch sensor ID**, empty that box and pick the sensor in **Leak sensors** instead.
+- If you deleted the sensor and added it again, it has a new ID number, so pick it again in **Leak sensors**, or in the Water Leak Status device that names it.
 
 When you click **Save** with the right number, the lines stop.
 
@@ -52,6 +52,10 @@ Neither Email+ nor the Pushover plugin would take the alert. The Event Log lines
 Indigo shows the sensor with an error, or it is disabled, so the plugin cannot see whether it is wet, and no leak alert can go out until it is back. Check its battery if it runs on one, and that the plugin it belongs to, such as Zigbee2MQTT or Z-Wave, is running. You get another message when the sensor answers again.
 
 If these messages come often, the sensor is dropping in and out. The plugin sends no more than one every half an hour, but it is worth moving the sensor closer to a repeater or fitting a fresh battery.
+
+## The valve or plug did not switch
+
+The alert says whether the plugin switched it. If it says it could not, the Event Log line just above says why, most often that the device was deleted or its plugin is not running. If the alert says it was turned off but the valve is still open, the valve may close when turned on: change **To shut it off** in the settings. Either way, check by hand once with a little water on a sensor.
 
 ## I keep getting the same alert every few minutes
 

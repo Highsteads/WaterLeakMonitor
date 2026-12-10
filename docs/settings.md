@@ -7,13 +7,40 @@ nav_order: 5
 
 All the settings are in one place. Open them with **Plugins → Water Leak Monitor → Configure**. A change takes effect as soon as you click **Save**.
 
+## Which sensors to watch
+
 | Setting | What it does |
 |---|---|
-| **Leak Sensor Device ID** | The ID number Indigo gives your leak sensor. Right-click the sensor in Indigo's main window and choose **Copy ID** to get it. The box starts empty, and while it is empty the plugin watches nothing and says so once in the Event Log. If it holds something that is not a number, the Event Log says that once too. |
+| **Leak sensors** | Every sensor in Indigo that could be a leak sensor. Click one to pick it, and hold Command while you click to pick more. Each one is watched on its own, and each alert names the sensor that found water. |
+| **Also watch sensor ID** | The ID number of one more sensor. This was the only way to choose a sensor before version 1.11.0, and a number already in it is still watched, so an upgrade carries on as before. You can leave it as it is, or pick the sensor in the list above and empty this box. If it holds something that is not a number, the Event Log says that once. |
+
+A sensor chosen in a [Water Leak Status device](triggers.md) is watched too. If no sensor is chosen anywhere, the plugin watches nothing and says so once in the Event Log.
+
+## Who to tell
+
+| Setting | What it does |
+|---|---|
 | **Alert Email Address** | The address the email alerts go to. If the shared `IndigoSecrets.py` file described below holds an address, that one is used instead and this box is ignored. |
 | **Email Subject** | The subject line of the email alerts. It starts as `[URGENT ALERT] Water Leak Detected`, and a blank box goes back to that. |
-| **Re-alert every (minutes)** | While the sensor stays wet, the plugin sends the alerts again this often. Nought, the starting value, means one alert per leak. A blank box or anything that is not a whole number counts as nought. |
-| **Enable Debug Logging** | Adds extra lines to the Event Log for chasing a problem, such as a note when the sensor drops out for a moment too short to message you about. Leave it unticked day to day. |
+| **Re-alert every (minutes)** | While a sensor stays wet, the plugin sends the alerts again this often. Nought, the starting value, means one alert per leak. A blank box or anything that is not a whole number counts as nought. |
+
+## What to do about a leak
+
+These are all optional. Each happens once for each confirmed leak, straight away, whether or not the alerts get through. The plugin never turns anything back on by itself, so once the leak is dealt with you open the valve or switch the plug back on yourself.
+
+| Setting | What it does |
+|---|---|
+| **Shut-off device** | A device to switch when a leak is confirmed: a water valve, or a smart plug feeding a washing machine or dishwasher. The list holds the switches, plugs and dimmers in Indigo. **Nothing**, the starting choice, switches nothing. |
+| **To shut it off** | Whether to turn that device off or on. Most valves close when turned off, and a plug cuts the power when turned off, so leave it on **Turn it off** unless your valve closes when turned on. |
+| **Run action group** | An Indigo action group to run as well, such as one that flashes the lights or speaks a warning. **None** runs nothing. |
+
+The shut-off uses Indigo's own on and off commands, the same as clicking the device in Indigo, but I have no valve to prove it on. Try it once by hand, by pouring a little water on a sensor, before you rely on it, and I would be glad to hear how it went on the [GitHub page](https://github.com/Highsteads/WaterLeakMonitor/issues). For a different response per sensor, use the [triggers](triggers.md).
+
+## The rest
+
+| Setting | What it does |
+|---|---|
+| **Enable Debug Logging** | Adds extra lines to the Event Log for chasing a problem, such as a note when a sensor drops out for a moment too short to message you about. Leave it unticked day to day. |
 
 The two-second check and the five-second wait before an alert are fixed, and are not settings.
 

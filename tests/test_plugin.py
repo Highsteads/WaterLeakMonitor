@@ -57,27 +57,29 @@ class FakeSensor:
         return self._on
 
 
-def make_plugin(email="x@example.com", realert_minutes=0):
+PLUGIN_ID = "com.clives.indigoplugin.waterleakmonitor"
+
+
+def make_plugin(email="x@example.com", realert_minutes=0, prefs=None):
+    """A plugin built through the real __init__ from prefs shaped like the
+    ones Indigo saves: by default exactly a 1.10 install (one sensor in the
+    old Leak Sensor Device ID box, everything a string)."""
     p = wlm.Plugin.__new__(wlm.Plugin)
     p.logger = MagicMock()
-    p.debug = False
-    p.last_sensor_state = False
-    p.alert_sent = False
-    p._alert_retry_at = 0.0
-    p._realert_at = 0.0
-    p.realert_minutes = realert_minutes
-    p.leak_sensor_id = SENSOR_ID
-    p._sensor_id_raw = str(SENSOR_ID)
-    p._offline_since = None
-    p._offline_notified = False
-    p._offline_notice_next = 0.0
-    p._sensor_missing = False
-    p._missing_log_next = 0.0
-    p._config_note_logged = False
-    p.email_to = email
-    p.email_subject = "leak"
+    p.pluginId = PLUGIN_ID
     p.sleep = lambda _s: None
+    base = {"leakSensorId": str(SENSOR_ID), "alertEmail": email, "alertSubject": "leak",
+            "reAlertMinutes": str(realert_minutes)}
+    base.update(prefs or {})
+    with patch.object(wlm, "install_timestamp_filter", None):
+        wlm.Plugin.__init__(p, PLUGIN_ID, "Water Leak Monitor", "1.11.0", base)
+    p.email_to = email            # never the real IndigoSecrets address in a test
     return p
+
+
+def W(p, dev_id=SENSOR_ID):
+    """The plugin's record for one watched sensor."""
+    return p.watches[dev_id]
 
 
 def _reset_server():
@@ -143,7 +145,7 @@ class TestAlertDeliveryLatch(unittest.TestCase):
         _ind.server.sendEmailTo.side_effect = RuntimeError("SMTP down")
         self._enable_pushover(ok=False)
         self.p._check_leak_sensor()
-        self.assertFalse(self.p.alert_sent, "must NOT latch when nothing was delivered")
+        self.assertFalse(W(self.p).alert_sent, "must NOT latch when nothing was delivered")
 
     def test_retries_while_leak_persists_then_latches_on_recovery(self):
         _ind.server.sendEmailTo.side_effect = RuntimeError("SMTP down")
@@ -155,7 +157,7 @@ class TestAlertDeliveryLatch(unittest.TestCase):
         # email recovers
         _ind.server.sendEmailTo.side_effect = None
         self.p._check_leak_sensor()
-        self.assertTrue(self.p.alert_sent, "latches once an alert is delivered")
+        self.assertTrue(W(self.p).alert_sent, "latches once an alert is delivered")
         n1 = _ind.server.sendEmailTo.call_count
         self.p._check_leak_sensor()
         self.assertEqual(_ind.server.sendEmailTo.call_count, n1, "no repeat sends after delivered")
@@ -163,7 +165,7 @@ class TestAlertDeliveryLatch(unittest.TestCase):
     def test_email_success_latches_immediately(self):
         # email works, pushover disabled -> one channel delivered
         self.p._check_leak_sensor()
-        self.assertTrue(self.p.alert_sent)
+        self.assertTrue(W(self.p).alert_sent)
         _ind.server.sendEmailTo.assert_called()
 
     def test_alert_uses_sensor_name_not_hardcoded(self):
@@ -188,12 +190,12 @@ class TestStateMachine(unittest.TestCase):
     def test_no_alert_when_clear(self):
         self.p._check_leak_sensor()
         _ind.server.sendEmailTo.assert_not_called()
-        self.assertFalse(self.p.alert_sent)
+        self.assertFalse(W(self.p).alert_sent)
 
     def test_alert_fires_once_not_every_tick(self):
         self.sensor.states["waterLeak"] = True
         self.p._check_leak_sensor()
-        self.assertTrue(self.p.alert_sent)
+        self.assertTrue(W(self.p).alert_sent)
         n = _ind.server.sendEmailTo.call_count
         self.p._check_leak_sensor()
         self.p._check_leak_sensor()
@@ -202,32 +204,32 @@ class TestStateMachine(unittest.TestCase):
     def test_latch_clears_on_sensor_clear(self):
         self.sensor.states["waterLeak"] = True
         self.p._check_leak_sensor()
-        self.assertTrue(self.p.alert_sent)
+        self.assertTrue(W(self.p).alert_sent)
         self.sensor.states["waterLeak"] = False
         self.p._check_leak_sensor()
-        self.assertFalse(self.p.alert_sent)
+        self.assertFalse(W(self.p).alert_sent)
 
     def test_latch_clears_on_errorstate(self):
         self.sensor.states["waterLeak"] = True
         self.p._check_leak_sensor()
-        self.assertTrue(self.p.alert_sent)
+        self.assertTrue(W(self.p).alert_sent)
         self.sensor.errorState = "no ack"
         self.p._check_leak_sensor()
-        self.assertFalse(self.p.alert_sent)
+        self.assertFalse(W(self.p).alert_sent)
 
     def test_false_alarm_cancels_and_rearms(self):
         # leak appears, but clears during the retest -> false alarm, no latch,
         # and a genuine later leak still fires.
         self.sensor.states["waterLeak"] = True
         orig = self.p._quick_confirm_leak
-        self.p._quick_confirm_leak = lambda: False   # simulate retest = false alarm
+        self.p._quick_confirm_leak = lambda _w: False   # simulate retest = false alarm
         self.p._check_leak_sensor()
-        self.assertFalse(self.p.alert_sent)
+        self.assertFalse(W(self.p).alert_sent)
         _ind.server.sendEmailTo.assert_not_called()
         # now a real, confirmed leak
         self.p._quick_confirm_leak = orig
         self.p._check_leak_sensor()
-        self.assertTrue(self.p.alert_sent)
+        self.assertTrue(W(self.p).alert_sent)
 
 
 class TestReAlertEscalation(unittest.TestCase):
@@ -252,12 +254,12 @@ class TestReAlertEscalation(unittest.TestCase):
     def test_realert_on_resends_after_interval(self):
         p = make_plugin(realert_minutes=5)   # _realert_at set 300s ahead on latch
         p._check_leak_sensor()
-        self.assertTrue(p.alert_sent)
+        self.assertTrue(W(p).alert_sent)
         n = _ind.server.sendEmailTo.call_count
         p._check_leak_sensor()   # not yet due
         self.assertEqual(_ind.server.sendEmailTo.call_count, n)
         # force the re-alert time to now
-        p._realert_at = 0.0
+        W(p).realert_at = 0.0
         p._check_leak_sensor()
         self.assertGreater(_ind.server.sendEmailTo.call_count, n, "should re-alert once due")
 
@@ -418,6 +420,7 @@ class TestNoPersonalDefaultSensor(unittest.TestCase):
         p.logger = MagicMock()
         wlm.Plugin.__init__(p, "id", "Water Leak Monitor", "1", {"alertEmail": "x@example.com"})
         self.assertEqual(p.leak_sensor_id, 0)
+        self.assertEqual(p.watches, {})
 
     def test_blank_id_logged_once_at_info_never_error(self):
         self.p.closedPrefsConfigUi({"leakSensorId": ""}, False)

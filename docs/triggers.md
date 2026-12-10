@@ -1,0 +1,47 @@
+---
+title: Status device and triggers
+nav_order: 6
+---
+
+# The status device and the triggers
+
+You do not need either of these for the alerts. They are for anyone who wants a leak to show on a control page, or wants Indigo to do something of its own when one is found.
+
+## The Water Leak Status device
+
+Make one with **New Device**, choosing **Water Leak Monitor** as the type and **Water Leak Status** as the model. Its one setting, **Show**, picks what it watches:
+
+- **Every watched sensor** shows them all together, which suits a single "is the house dry?" on a control page.
+- **One sensor** shows only that one, so you can have a device per room. A sensor chosen here is watched even if you have not picked it in **Configure**, so you can set the plugin up from devices alone.
+
+The device reads **on** while a leak is confirmed and **off** when everything is dry. It also has these states, which you can show on a control page or use in a trigger:
+
+| State | What it holds |
+|---|---|
+| **Status** | `dry`, `checking` (wet, waiting for the second look), `leak`, `not answering`, or `no sensor` |
+| **Sensors leaking** | How many sensors have a confirmed leak |
+| **Leaking sensors** | Their names, such as "Kitchen Under Sink and Bathroom Boiler" |
+| **Leaking since** | When the first of those leaks was confirmed |
+| **Sensors watched** | How many sensors the device covers |
+| **Sensors not answering** | How many of them Indigo shows with an error, are disabled, or cannot be found |
+| **Sensors not answering (names)** | Their names |
+| **Last leak at** | The sensor that found the most recent leak |
+| **Last leak time** | When it was confirmed |
+| **Last dry again time** | When the most recent confirmed leak dried up |
+
+## The triggers
+
+In **New Trigger**, choose **Water Leak Monitor Event** as the type, and then one of these:
+
+| Event | When it happens |
+|---|---|
+| **Leak Confirmed** | A sensor was still wet five seconds after it first read wet. This is the moment the alerts go out. |
+| **Leak Cleared (dry again)** | A sensor with a confirmed leak reads dry again. A false alarm does not count. |
+| **Sensor Not Answering** | A sensor shows an error or is disabled. It comes with the "not answering" message, so no more than once every half an hour per sensor. |
+| **Sensor Answering Again** | A sensor you were told about answers again. |
+
+Each has one setting, **Sensor**: **Any watched sensor**, or one in particular. With a trigger per sensor you can do something different for each room, such as switch off the washing machine's plug only when the sensor behind it is wet. Indigo's own trigger conditions work as usual, so you can make a trigger act only when you are away, for instance.
+
+## Proven or not
+
+The device and the triggers use only Indigo's own machinery, and the plugin's tests cover them, but they have not yet been run on my own house. If you use them, I would be glad to hear how they behave, on the [GitHub page](https://github.com/Highsteads/WaterLeakMonitor/issues).
