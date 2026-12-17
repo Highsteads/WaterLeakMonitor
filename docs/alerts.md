@@ -15,7 +15,7 @@ When one of your sensors finds water and is still wet five seconds later, the pl
 | **Message** | For example: "Kitchen Under Sink found water at 3:42pm and was still wet when checked again 5 seconds later, so this is a real leak, not a splash." |
 | **How it arrives** | At high priority, which Pushover shows even during the quiet hours you set in its app, and with the phone set to vibrate rather than play a sound. Set **Leak alert priority** to Emergency and Pushover repeats it every ten minutes until you acknowledge it. |
 
-If you have set the plugin to shut a valve or run an action group, the message ends by saying what it did, such as "Mains Valve has been told to turn off." If the device is disabled in Indigo, or Indigo shows it as not answering, the message says so, so you know to go and turn it by hand. About ten seconds after the command the plugin reads the device once. If it does not show the state it was told to take, you get one more urgent message, **Check Mains Valve now**. The plugin never sends the command a second time. That read-back is built from Indigo's documents and has not yet been proven on a real valve.
+If you have set the plugin to shut a valve or run an action group, the message ends by saying what it did, such as "Mains Valve has been told to turn off." If the device is disabled in Indigo, or Indigo shows it as not answering, the message says so, so you know to go and turn it by hand. About 20 seconds after the command the plugin reads the device once, which gives a slow motorised valve time to close. If it has not reported the state it was told to take, you get one more urgent message, **Check Mains Valve now**. The plugin never sends the command a second time. That read-back is built from Indigo's documents and has not yet been proven on a real valve.
 
 The message goes to whoever the Pushover plugin is set up to send to, and to a second person too if you fill in **Also send Pushover to user key**.
 
@@ -35,13 +35,13 @@ Each sensor has its own alert. If two sensors find water, you get two pairs of a
 
 ## Repeat alerts
 
-If you set **Re-alert every (minutes)** to a number above nought, the plugin sends both alerts again each time that many minutes pass while a sensor stays wet. A repeat is titled "Still a water leak at *your sensor's name*" and says when the leak was found and how long ago. It starts as nought, which means one alert per leak.
+If you set **Re-alert every (minutes)** to a number above nought, the plugin sends both alerts again each time that many minutes pass while a sensor stays wet. Urgent messages for one sensor never come closer than ten minutes apart, so a setting from 1 to 9 repeats every ten minutes, and a repeat also counts as the urgent message for a sensor that drops out and comes back wet. A repeat is titled "Still a water leak at *your sensor's name*" and says when the leak was found and how long ago. It starts as nought, which means one alert per leak.
 
 ## Test alerts
 
 **Send Test Alert** in the Plugins menu sends a Pushover message titled **Water leak test** and an email with the same subject, with **(TEST)** after the name of the first sensor the plugin watches. They go at the same priority as a real alert, so the test shows you how a real one arrives on your phone.
 
-**Simulate a Leak** sends the whole leak alert for a sensor you choose, titled **TEST: Water leak at** *the sensor's name*, and can run the shut-off and action group as well if you tick the box.
+**Simulate a Leak** sends the whole leak alert for a sensor you choose, titled **TEST: Water leak at** *the sensor's name*, at normal Pushover priority even if you chose Emergency, and can run the shut-off and action group as well if you tick the box. The message says plainly that it is a test, not a real leak.
 
 ## When a sensor stops answering
 

@@ -37,6 +37,11 @@ class Valve(RelayDevice):
 @pytest.fixture
 def h(monkeypatch):
     """Two dry sensors, a valve (open, so on), a group, Pushover on, a clock."""
+    yield from house_setup(monkeypatch)
+
+
+def house_setup(monkeypatch):
+    """The body of the h fixture, shared with test_audit_1_12_1.py."""
     reset_server()
     clock = {"t": 1000.0}
     monkeypatch.setattr(wlm._time, "monotonic", lambda: clock["t"])
@@ -143,7 +148,7 @@ def test_w0_re_alerts_carry_on_while_the_sensor_is_lost(h):
     h["s"][A].errorState = "no ack"
     _tick(p, h)
     before = len(_urgent(h))
-    _tick(p, h, seconds=300)
+    _tick(p, h, seconds=wlm.URGENT_FLOOR)
     assert len(_urgent(h)) == before + 1
     assert "stopped answering" in _urgent(h)[-1]["msgBody"]
 
@@ -396,7 +401,7 @@ def test_w13_a_trigger_on_an_unwatched_sensor_warns_once(h):
     p = make_plugin(prefs={"leakSensorId": str(A)})
     p.triggerStartProcessing(FakeTrigger(5, "leakConfirmed", sensor_id=B))
     p.triggerStartProcessing(FakeTrigger(6, "leakConfirmed", sensor_id=A))
-    _tick(p, h, times=3)
+    _tick(p, h, seconds=wlm.TRIGGER_CHECK_DELAY, times=3)
     said = [str(c.args[0]) for c in p.logger.warning.call_args_list if "never run" in str(c.args[0])]
     assert len(said) == 1 and "Bathroom Boiler" in said[0]
 
@@ -665,8 +670,8 @@ def test_w26_simulate_with_response_switches_and_reads_back(h):
     p = make_plugin(prefs={"leakSensorId": str(A), "shutoffDeviceId": str(VALVE)})
     p.simulateLeak({"sensorId": str(A), "runResponse": True})
     assert h["device"].turnOff.call_count == 1
-    _tick(p, h, seconds=11)
-    assert "Check Mains Valve now" in _titles(h)
+    _tick(p, h, seconds=wlm.SHUTOFF_CHECK_DELAY + 1)
+    assert "TEST: Check Mains Valve now" in _titles(h)
     h["device"].turnOn.assert_not_called()
 
 
@@ -681,6 +686,7 @@ def test_w27_clear_record_menu_and_action(h):
     h["s"][A].enabled = False
     p.clearLeakRecord({"sensorId": str(A)})
     assert not p.watches[A].confirmed and p.watches[B].confirmed
+    _wet(h["s"][B], False)                             # dried, not yet ticked
     p.clearLeakRecordAction(MagicMock(props={"sensorId": "0"}))
     assert not p.watches[B].confirmed
     assert _fired(h) == ["leakCleared", "leakCleared"]
@@ -751,8 +757,8 @@ def test_new_messages_are_plain(h, monkeypatch):
     _wet(h["s"][A])
     _tick(p, h, seconds=6, times=2)                    # confirmed, told the valve
     h["s"][A].errorState = "timeout"                   # lost mid-leak
-    _tick(p, h, seconds=61)                            # re-alert while lost
-    _tick(p, h, seconds=11)                            # valve read back
+    _tick(p, h, seconds=wlm.URGENT_FLOOR)              # re-alert while lost
+    _tick(p, h, seconds=wlm.SHUTOFF_CHECK_DELAY + 1)   # valve read back
     del indigo_stub.devices[B]
     _tick(p, h)
     texts = [x["msgBody"] for x in _props(h)]

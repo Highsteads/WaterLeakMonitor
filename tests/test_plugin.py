@@ -281,6 +281,7 @@ class TestReAlertEscalation(unittest.TestCase):
         self.assertEqual(_ind.server.sendEmailTo.call_count, n)
         # force the re-alert time to now
         W(p).realert_at = 0.0
+        W(p).urgent_next = 0.0      # and past the ten-minute urgent floor (1.12.1)
         p._check_leak_sensor()
         self.assertGreater(_ind.server.sendEmailTo.call_count, n, "should re-alert once due")
 

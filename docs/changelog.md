@@ -7,6 +7,20 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 1.12.1 — 17 December 2026
+
+This came from an independent check of 1.12.0.
+
+- **Repeat alerts respect the ten-minute floor.** Urgent messages for one sensor never come closer than ten minutes apart. 1.12.0 said so, but a **Re-alert every (minutes)** setting from 1 to 9 still repeated that often. Now those settings repeat every ten minutes, and a repeat counts as the urgent message, so a sensor that drops out and comes back wet seconds later does not send another.
+- **A possible leak held back by that floor still says the sensor read wet** before it stopped answering, in the ordinary "Leak sensor not answering" message.
+- **An alert about a leak from an earlier day gives its date,** such as "3:42pm on 14 December", not only how many hours ago.
+- **Simulate a Leak** goes at normal Pushover priority, never Emergency, and its message no longer says both that it is a test and that it is a real leak. The valve check after it goes at normal priority too.
+- **The valve is read back about 20 seconds after the command,** not ten, so a slow motorised valve has time to close, and the message says it "has not reported turning off yet". This has still not been proven on a real valve.
+- **Clear a Leak Record refuses a sensor that still reads wet,** and says so in the Event Log. The **Leak Cleared** trigger now runs for a leak on a sensor no longer watched, as its description says.
+- **The record of confirmed leaks is written more safely:** synced to disk before it replaces the old one, with a temporary file of its own, one save at a time.
+- **No false warning** that a trigger will never run when Indigo starts the trigger before the Water Leak Status device that names its sensor.
+- Long sensor or valve names can no longer push the possible-leak or valve-check message past Pushover's 1,024 characters.
+
 ## 1.12.0 — 17 December 2026
 
 This came from a deep review of 1.11.0.

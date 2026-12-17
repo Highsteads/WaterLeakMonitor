@@ -10,7 +10,7 @@
                 <List class="self" filter="all" method="watchedSensorChoices"/>
             </Field>
             <Field id="label_clear_info" type="label">
-                <Label>Forgets a confirmed leak, for a sensor that will not read dry again. The Leak Cleared trigger runs. Nothing is switched.</Label>
+                <Label>Forgets a confirmed leak, for a sensor that will not read dry again. A sensor that still reads wet is refused. The Leak Cleared trigger runs. Nothing is switched.</Label>
             </Field>
         </ConfigUI>
     </Action>

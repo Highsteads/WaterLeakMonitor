@@ -43,7 +43,7 @@ When a sensor with a confirmed leak reads dry, the plugin waits until it has sta
 
 ## After a restart
 
-The plugin keeps a small record of each confirmed leak in a file of its own, `confirmed_leaks.json`, in Indigo's `Preferences/Plugins/com.clives.indigoplugin.waterleakmonitor` folder. When the plugin or Indigo restarts, or a Water Leak Status device is stopped and started, a sensor that is still wet is the same leak: the shut-off, the action group, the **Leak Confirmed** trigger and the first alert do not run again. An alert that had not yet got through is still sent. If the file is damaged, the plugin starts with no leaks on record and says so once in the Event Log. **Clear a Leak Record** in the [plugin menu](plugin-menu.md), or the action of the same name, forgets a leak on a sensor that will never read dry again.
+The plugin keeps a small record of each confirmed leak in a file of its own, `confirmed_leaks.json`, in Indigo's `Preferences/Plugins/com.clives.indigoplugin.waterleakmonitor` folder. When the plugin or Indigo restarts, or a Water Leak Status device is stopped and started, a sensor that is still wet is the same leak: the shut-off, the action group, the **Leak Confirmed** trigger and the first alert do not run again. An alert that had not yet got through is still sent. If the file is damaged, the plugin starts with no leaks on record and says so once in the Event Log. **Clear a Leak Record** in the [plugin menu](plugin-menu.md), or the action of the same name, forgets a leak on a sensor that will never read dry again. It refuses a sensor that still reads wet.
 
 ## When the sensor itself has a problem
 

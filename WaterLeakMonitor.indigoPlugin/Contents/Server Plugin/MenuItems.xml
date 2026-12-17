@@ -19,7 +19,7 @@
                 <Label>Also run the shut-off and action group:</Label>
             </Field>
             <Field id="label_simulate_info" type="label">
-                <Label>Sends the leak alert marked TEST. Nothing is kept on record and no trigger runs. Tick the box only if you want the valve or plug really switched; it is read back ten seconds later.</Label>
+                <Label>Sends the leak alert marked TEST. Nothing is kept on record and no trigger runs. Tick the box only if you want the valve or plug really switched; it is read back about 20 seconds later. The test goes at normal priority.</Label>
             </Field>
         </ConfigUI>
     </MenuItem>
@@ -34,7 +34,7 @@
                 <List class="self" filter="all" method="watchedSensorChoices" dynamicReload="true"/>
             </Field>
             <Field id="label_clear_info" type="label">
-                <Label>Forgets a confirmed leak, for a sensor that will not read dry again (one removed, broken or disabled). The Leak Cleared trigger runs. Nothing is switched.</Label>
+                <Label>Forgets a confirmed leak, for a sensor that will not read dry again (one removed, broken or disabled). A sensor that still reads wet is refused. The Leak Cleared trigger runs. Nothing is switched.</Label>
             </Field>
         </ConfigUI>
     </MenuItem>

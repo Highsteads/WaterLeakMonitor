@@ -2,7 +2,7 @@
 
 **Watch your water leak sensors from Indigo, get a Pushover message and an email the moment one finds water, and have a valve or plug shut off.**
 
-**Version:** 1.12.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
+**Version:** 1.12.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
 
 **[Read the full guide](https://highsteads.github.io/WaterLeakMonitor/)** — setting up, what the alerts look like, and what to do when something goes wrong.
 
@@ -28,7 +28,7 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep watch on the water le
 ## What it works with
 
 - **Leak sensors:** Zigbee sensors added through Zigbee2MQTT, Z-Wave sensors, and any other leak sensor that Indigo shows as on when it is wet, as many as you like. Proven here on an Aqara Zigbee sensor. Z-Wave sensors are read from Indigo's own on and off, which the tests cover.
-- **Shut-off:** any valve, plug or switch that Indigo can turn off or on. Built from Indigo's documents, not yet proven on a real valve, and that includes the check about ten seconds later that the valve did turn off: please report how yours behaves.
+- **Shut-off:** any valve, plug or switch that Indigo can turn off or on. Built from Indigo's documents, not yet proven on a real valve, and that includes the check about 20 seconds later that the valve did turn off: please report how yours behaves.
 - **Status device and triggers:** built on Indigo's own devices and triggers and covered by tests, not yet run on my own house, and that includes the status device's icons.
 - **Pushover:** the Pushover plugin for Indigo, from the Indigo Plugin Store.
 - **Email:** Indigo's own Email+ plugin, with an outgoing mail account set up in it.
@@ -52,6 +52,8 @@ Upgrading from 1.10 or earlier needs nothing doing: the sensor number you typed 
 The [full guide](https://highsteads.github.io/WaterLeakMonitor/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.12.1** — Fixes from an independent check of 1.12.0. Repeat alerts never come closer than ten minutes apart, so a Re-alert setting of 1 to 9 minutes repeats every ten, and an alert about an old leak gives its date. Simulate a Leak goes at normal priority and no longer calls itself a real leak, and the valve is read back after about 20 seconds, so a slow valve has time to close. Clear a Leak Record refuses a sensor that still reads wet. The record of confirmed leaks is written more safely.
 
 **v1.12.0** — An alert that did not get through keeps trying even if the sensor drops out, and a confirmed leak is remembered through a restart so nothing runs twice. The shut-off is reported as told to turn off and checked about ten seconds later. A sensor that flaps no longer floods you with urgent alerts, and a sensor that goes wet and then silent sends a possible-leak alert. New optional settings, all off to start with: tell me when it is dry, a second Pushover person, Emergency priority, sensors not heard from for a number of days, and low battery. New **Simulate a Leak** and **Clear a Leak Record** menu items and action, and the status device shows its state and icon.
 

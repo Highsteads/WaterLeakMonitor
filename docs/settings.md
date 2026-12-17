@@ -22,7 +22,7 @@ A sensor chosen in a [Water Leak Status device](triggers.md) is watched too. If 
 |---|---|
 | **Alert Email Address** | The address the email alerts go to. If the shared `IndigoSecrets.py` file described below holds an address, that one is used instead and this box is ignored. |
 | **Email Subject** | The subject line of the email alerts. It starts as `[URGENT ALERT] Water Leak Detected`, and a blank box goes back to that. |
-| **Re-alert every (minutes)** | While a sensor stays wet, the plugin sends the alerts again this often. Nought, the starting value, means one alert per leak. **Save** refuses anything that is not a whole number. |
+| **Re-alert every (minutes)** | While a sensor stays wet, the plugin sends the alerts again this often, but never more often than every ten minutes, so 1 to 9 work as 10. Nought, the starting value, means one alert per leak. **Save** refuses anything that is not a whole number. |
 | **Leak alert priority** | **High**, the starting choice, or **Emergency**, which Pushover repeats every ten minutes until you acknowledge it. |
 | **Also send Pushover to user key** | A second person's Pushover user key. Every message goes to them as well. `WATERLEAK_PUSHOVER_USER2` in `IndigoSecrets.py` is used first if it is there. |
 | **Tell me when it is dry again** | Sends a normal-priority message when a confirmed leak has read dry for a minute. Off to start with. |

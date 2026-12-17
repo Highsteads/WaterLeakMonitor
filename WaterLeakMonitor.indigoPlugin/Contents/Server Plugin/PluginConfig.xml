@@ -2,7 +2,7 @@
 <PluginConfig>
 
     <Field type="label" id="lblHeader">
-        <Label>Water Leak Monitor — settings are read from IndigoSecrets.py first (where applicable). The fields below are a fallback for users without IndigoSecrets.py.</Label>
+        <Label>Water Leak Monitor - settings are read from IndigoSecrets.py first (where applicable). The fields below are a fallback for users without IndigoSecrets.py.</Label>
     </Field>
 
     <Field type="separator" id="sep1"/>
@@ -33,7 +33,7 @@
 
     <Field type="textfield" id="reAlertMinutes" defaultValue="0">
         <Label>Re-alert every (minutes):</Label>
-        <Description>If a confirmed leak keeps flowing, re-send the alert this often. 0 = alert once only (default).</Description>
+        <Description>Repeat the alert while a leak flows, at least 10 minutes apart. 0 = once only.</Description>
     </Field>
 
     <Field type="menu" id="leakPriority" defaultValue="1">
