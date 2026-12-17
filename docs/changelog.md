@@ -7,6 +7,21 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 1.12.0 — 17 December 2026
+
+This came from a deep review of 1.11.0.
+
+- **An alert that did not get through keeps trying,** even if the sensor drops out in the meantime. The message says when the leak was confirmed and that the sensor has since stopped answering.
+- **A confirmed leak is remembered through a restart,** so the shut-off, the action group and the trigger do not run twice.
+- **The shut-off is reported as told to turn off,** and about ten seconds later the plugin reads the device once. If it does not show the new state you get one more urgent message. The command is never sent twice. This has not yet been proven on a real valve.
+- **A sensor that flicks between wet and dry no longer floods you.** A leak counts as dry only after a minute, and the urgent "still a leak" message comes no more than once every ten minutes.
+- **A possible leak is reported** when a sensor reads wet and then stops answering before the second look.
+- **New settings, all optional:** tell me when it is dry again, a second person's Pushover key, Emergency priority, a warning when a sensor has been quiet for a number of days, and a warning at a low battery level.
+- **New menu items and an action:** **Simulate a Leak** and **Clear a Leak Record**.
+- **The status device** shows its state in Indigo's device list, with an icon for a leak and for a sensor not answering. The icons have not yet been seen on my own house.
+
+New settings are off by default, so nothing changes until you turn them on.
+
 ## 1.11.0 — 10 December 2026
 
 - **Watch as many leak sensors as you like.** Pick them from a list in **Configure**. Each one is checked on its own, and each alert names the sensor that found water. The number in the old **Leak Sensor Device ID** box (now **Also watch sensor ID**) is still watched, so an upgrade needs nothing doing.

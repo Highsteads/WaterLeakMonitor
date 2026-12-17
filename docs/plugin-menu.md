@@ -14,3 +14,7 @@ These are under **Plugins → Water Leak Monitor**.
 | **Clear a Leak Record...** | Forgets a confirmed leak on one sensor, or every sensor, for a sensor that will not read dry again because it has been removed, broken or disabled. The **Leak Cleared** trigger runs and nothing is switched. There is an action of the same name for action groups and triggers. |
 | **Toggle Timestamps in Log (on/off)** | The plugin's lines in the Event Log start with the time to the thousandth of a second, which helps when lining events up. This turns that on or off. It starts on, and stays as you leave it. |
 | **Show Plugin Info** | Writes the plugin's version and details of your Mac and Indigo to the log, together with each sensor being watched (and where it was chosen: in Configure, the older ID box, or a status device), what it does about a leak, the leak alert priority, how many status devices there are, the alert email address, the repeat-alert setting and whether timestamps are on. It is useful to include if you ask for help on the Indigo forum. |
+
+## The action
+
+In an action group, a trigger or a schedule, choose **Water Leak Monitor** and then **Clear a Leak Record**, and pick one sensor or every sensor. It does what the menu item of the same name does.

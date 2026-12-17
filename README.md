@@ -2,7 +2,7 @@
 
 **Watch your water leak sensors from Indigo, get a Pushover message and an email the moment one finds water, and have a valve or plug shut off.**
 
-**Version:** 1.11.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
+**Version:** 1.12.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
 
 **[Read the full guide](https://highsteads.github.io/WaterLeakMonitor/)** — setting up, what the alerts look like, and what to do when something goes wrong.
 
@@ -20,14 +20,16 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep watch on the water le
 - **Four triggers:** Leak Confirmed, Leak Cleared, Sensor Not Answering and Sensor Answering Again, each for any sensor or one in particular.
 - **Keeps trying if an alert cannot be sent.** If neither the email nor the Pushover message goes out, the plugin tries again every minute while the sensor is wet, so a real leak is never lost because your mail was down.
 - **Can repeat the alert** every so many minutes while the sensor stays wet.
+- **Remembers a confirmed leak through a restart,** so the shut-off and the action group never run twice for the same leak.
+- **Optional extras, off to start with:** a message when it is dry again, a second person's Pushover key, Emergency priority, a warning when a sensor has been quiet for some days, and a low-battery warning.
 - **Tells you when a sensor stops answering,** and again when it is back, so a flat battery cannot leave the house unwatched without you knowing.
-- **Sends a test alert** from the Plugins menu, so you can check both reach you without a real leak.
+- **Sends a test alert** from the Plugins menu, so you can check both reach you without a real leak, and can **simulate a whole leak** for one sensor. **Clear a Leak Record** forgets a leak on a sensor that will never read dry again.
 
 ## What it works with
 
 - **Leak sensors:** Zigbee sensors added through Zigbee2MQTT, Z-Wave sensors, and any other leak sensor that Indigo shows as on when it is wet, as many as you like. Proven here on an Aqara Zigbee sensor. Z-Wave sensors are read from Indigo's own on and off, which the tests cover.
-- **Shut-off:** any valve, plug or switch that Indigo can turn off or on. Built from Indigo's documents, not yet proven on a real valve: please report how yours behaves.
-- **Status device and triggers:** built on Indigo's own devices and triggers and covered by tests, not yet run on my own house.
+- **Shut-off:** any valve, plug or switch that Indigo can turn off or on. Built from Indigo's documents, not yet proven on a real valve, and that includes the check about ten seconds later that the valve did turn off: please report how yours behaves.
+- **Status device and triggers:** built on Indigo's own devices and triggers and covered by tests, not yet run on my own house, and that includes the status device's icons.
 - **Pushover:** the Pushover plugin for Indigo, from the Indigo Plugin Store.
 - **Email:** Indigo's own Email+ plugin, with an outgoing mail account set up in it.
 
@@ -50,6 +52,8 @@ Upgrading from 1.10 or earlier needs nothing doing: the sensor number you typed 
 The [full guide](https://highsteads.github.io/WaterLeakMonitor/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.12.0** — An alert that did not get through keeps trying even if the sensor drops out, and a confirmed leak is remembered through a restart so nothing runs twice. The shut-off is reported as told to turn off and checked about ten seconds later. A sensor that flaps no longer floods you with urgent alerts, and a sensor that goes wet and then silent sends a possible-leak alert. New optional settings, all off to start with: tell me when it is dry, a second Pushover person, Emergency priority, sensors not heard from for a number of days, and low battery. New **Simulate a Leak** and **Clear a Leak Record** menu items and action, and the status device shows its state and icon.
 
 **v1.11.0** — Watch as many leak sensors as you like, shut a valve or plug off and run an action group on a confirmed leak, a Water Leak Status device and four triggers, and alerts in plain sentences. The sensor you watch now is still watched after the upgrade.
 

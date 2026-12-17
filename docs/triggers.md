@@ -44,4 +44,6 @@ Each has one setting, **Sensor**: **Any watched sensor**, or one of the sensors 
 
 ## Proven or not
 
+The status device's state and icons are built from Indigo's documents and have not yet been seen on my own house. The same goes for the valve read-back in the leak alert, which is described under [alerts](alerts.md).
+
 The device and the triggers use only Indigo's own machinery, and the plugin's tests cover them, but they have not yet been run on my own house. If you use them, I would be glad to hear how they behave, on the [GitHub page](https://github.com/Highsteads/WaterLeakMonitor/issues).

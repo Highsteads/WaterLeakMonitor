@@ -5,9 +5,19 @@
 #              confirms a leak with a retest, then alerts (Pushover + email),
 #              can shut a valve or plug off and run an action group, and keeps
 #              a Water Leak Status device and four trigger events up to date.
-# Author:      CliveS & Claude Fable 5.1 & Claude Opus 5.5
-# Date:        10-12-2026
-# Version:     1.11.0
+# Author:      CliveS & Claude Opus 5.5
+# Date:        17-12-2026
+# Version:     1.12.0
+#
+# v1.12.0 (17-12-2026, Claude Opus 5.5): the 17-12-2026 deep review of 1.11.0
+# (34 findings). An undelivered confirmed leak keeps being sent while its sensor
+# is lost; confirmed leaks are kept in confirmed_leaks.json so a restart does
+# not respond twice; the shut-off is told once and read back about 10 s later,
+# never resent; a wet-then-lost sensor sends a possible-leak alert; a one-minute
+# dry hold and a ten-minute urgent floor stop flapping floods. New optional
+# settings (all off by default): tell when dry, a second Pushover user,
+# Emergency priority, quiet-sensor days, low battery %. New Simulate a Leak and
+# Clear a Leak Record menu items and action; status device state and icon.
 #
 # v1.11.0 (10-12-2026, Claude Opus 5.5): the competitor-review rebuild.
 # - Any number of sensors: a pick list in Configure, plus the old Leak Sensor
