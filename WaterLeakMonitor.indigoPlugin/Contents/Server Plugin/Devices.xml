@@ -56,6 +56,16 @@
                 <TriggerLabel>Sensors not answering (names)</TriggerLabel>
                 <ControlPageLabel>Sensors not answering (names)</ControlPageLabel>
             </State>
+            <State id="sensorsPaused">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Sensors paused</TriggerLabel>
+                <ControlPageLabel>Sensors paused</ControlPageLabel>
+            </State>
+            <State id="pausedSensors">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Sensors paused (names and until when)</TriggerLabel>
+                <ControlPageLabel>Sensors paused (names and until when)</ControlPageLabel>
+            </State>
             <State id="lastLeakSensor">
                 <ValueType>String</ValueType>
                 <TriggerLabel>Last leak at</TriggerLabel>

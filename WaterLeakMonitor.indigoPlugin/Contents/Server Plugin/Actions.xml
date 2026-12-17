@@ -14,4 +14,46 @@
             </Field>
         </ConfigUI>
     </Action>
+    <Action id="acknowledgeLeak">
+        <Name>Acknowledge a Leak</Name>
+        <CallbackMethod>acknowledgeLeakAction</CallbackMethod>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="all" method="watchedSensorChoices"/>
+            </Field>
+            <Field id="label_ack_info" type="label">
+                <Label>Stops the repeat alerts for a confirmed leak. The leak stays on record, the status device still shows it, and Leak Cleared runs when the sensor has read dry for a minute. Nothing is switched.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+    <Action id="pauseSensor">
+        <Name>Pause a Sensor</Name>
+        <CallbackMethod>pauseSensorAction</CallbackMethod>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="">
+                <Label>Sensor:</Label>
+                <List class="self" filter="" method="watchedSensorChoices"/>
+            </Field>
+            <Field id="minutes" type="textfield" defaultValue="60">
+                <Label>Minutes:</Label>
+            </Field>
+            <Field id="label_pause_info" type="label">
+                <Label>The sensor gives no alerts and nothing is switched for it until the pause ends (1 to 1440 minutes). If it still reads wet then, it is checked again from the start. A pause survives a restart.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+    <Action id="resumeSensor">
+        <Name>Resume a Sensor</Name>
+        <CallbackMethod>resumeSensorAction</CallbackMethod>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="paused" method="pausedSensorChoices"/>
+            </Field>
+            <Field id="label_resume_info" type="label">
+                <Label>Ends a pause now. The sensor is checked again from the start.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
 </Actions>

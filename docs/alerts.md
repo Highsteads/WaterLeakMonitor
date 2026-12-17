@@ -37,6 +37,12 @@ Each sensor has its own alert. If two sensors find water, you get two pairs of a
 
 If you set **Re-alert every (minutes)** to a number above nought, the plugin sends both alerts again each time that many minutes pass while a sensor stays wet. Urgent messages for one sensor never come closer than ten minutes apart, so a setting from 1 to 9 repeats every ten minutes, and a repeat also counts as the urgent message for a sensor that drops out and comes back wet. A repeat is titled "Still a water leak at *your sensor's name*" and says when the leak was found and how long ago. It starts as nought, which means one alert per leak.
 
+To stop the repeats for a leak you already know about, choose **Acknowledge a Leak** in the Plugins menu, or use the action of the same name. The leak stays on record and the status device still shows it until the sensor reads dry for a minute. While a sensor is paused with **Pause a Sensor**, it sends nothing at all. Both are described under [the plugin menu](plugin-menu.md).
+
+## The room
+
+If a sensor sits in an Indigo device folder, such as one called Utility Room, the alert says so: "Water leak at Leak Sensor in Utility Room". If the sensor's name already holds the folder's name, as "Utility Room Leak Sensor" does, nothing is added. A sensor at the top level of the device list, or a folder that cannot be read, gives just the sensor's name. The possible-leak and freeze messages name the room the same way.
+
 ## Test alerts
 
 **Send Test Alert** in the Plugins menu sends a Pushover message titled **Water leak test** and an email with the same subject, with **(TEST)** after the name of the first sensor the plugin watches. They go at the same priority as a real alert, so the test shows you how a real one arrives on your phone.
@@ -67,6 +73,8 @@ If a leak has been confirmed and the sensor then stops answering, the leak alert
 - **Warn when battery is at or below (%)**: a message once a sensor's battery reading falls that low.
 
 Both go at normal priority, once, and again only after the sensor has been put right.
+
+- **Warn when a leak sensor reads below (degrees)**: a frost warning from the sensor's own temperature, titled **Freezing at** *the sensor's name*, and a second message titled **Warmer at** *the sensor's name* once it reads a degree above the figure again. A sensor gets no more than one frost warning every six hours. A sensor with no temperature is skipped. This is built from the documents and has not yet been proven on a cold night here.
 
 ## When the water clears
 

@@ -2,7 +2,7 @@
 
 **Watch your water leak sensors from Indigo, get a Pushover message and an email the moment one finds water, and have a valve or plug shut off.**
 
-**Version:** 1.12.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
+**Version:** 1.13.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
 
 **[Read the full guide](https://highsteads.github.io/WaterLeakMonitor/)** — setting up, what the alerts look like, and what to do when something goes wrong.
 
@@ -22,6 +22,9 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep watch on the water le
 - **Can repeat the alert** every so many minutes while the sensor stays wet.
 - **Remembers a confirmed leak through a restart,** so the shut-off and the action group never run twice for the same leak.
 - **Optional extras, off to start with:** a message when it is dry again, a second person's Pushover key, Emergency priority, a warning when a sensor has been quiet for some days, and a low-battery warning.
+- **Acknowledge a leak** from the Plugins menu or an action, which stops the repeat alerts without forgetting the leak, and **pause a sensor** for up to a day while you mop up or move it, with the pause kept through a restart.
+- **Can warn you of frost** when a sensor that reports its own temperature drops below a figure you choose, and **names the room** in the alert when the sensor sits in an Indigo device folder.
+- **Keeps a history** of the last 20 confirmed leaks, which **Show Leak History** writes to the Event Log in plain sentences.
 - **Tells you when a sensor stops answering,** and again when it is back, so a flat battery cannot leave the house unwatched without you knowing.
 - **Sends a test alert** from the Plugins menu, so you can check both reach you without a real leak, and can **simulate a whole leak** for one sensor. **Clear a Leak Record** forgets a leak on a sensor that will never read dry again.
 
@@ -30,6 +33,7 @@ This plugin lets [Indigo](https://www.indigodomo.com) keep watch on the water le
 - **Leak sensors:** Zigbee sensors added through Zigbee2MQTT, Z-Wave sensors, and any other leak sensor that Indigo shows as on when it is wet, as many as you like. Proven here on an Aqara Zigbee sensor. Z-Wave sensors are read from Indigo's own on and off, which the tests cover.
 - **Shut-off:** any valve, plug or switch that Indigo can turn off or on. Built from Indigo's documents, not yet proven on a real valve, and that includes the check about 20 seconds later that the valve did turn off: please report how yours behaves.
 - **Status device and triggers:** built on Indigo's own devices and triggers and covered by tests, not yet run on my own house, and that includes the status device's icons.
+- **Freeze warning:** read from a sensor's own temperature, as Zigbee2MQTT shows it for sensors such as the Aqara one. Built from the documents, not yet proven on a cold night here.
 - **Pushover:** the Pushover plugin for Indigo, from the Indigo Plugin Store.
 - **Email:** Indigo's own Email+ plugin, with an outgoing mail account set up in it.
 
@@ -52,6 +56,8 @@ Upgrading from 1.10 or earlier needs nothing doing: the sensor number you typed 
 The [full guide](https://highsteads.github.io/WaterLeakMonitor/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.13.0** — Five small things other leak systems have, and every one of them is off or unchanged until you use it, so an upgrade carries on exactly as before. **Acknowledge a Leak** stops the repeat alerts for a leak you already know about, while the leak stays on record. **Pause a Sensor** quietens one sensor for up to a day, and if it is still wet when the pause ends it is checked again from the start, so a real leak is still caught. There is an optional frost warning from a sensor's own temperature, the alert names the room when the sensor sits in a device folder, and **Show Leak History** lists the last 20 leaks.
 
 **v1.12.1** — Fixes from an independent check of 1.12.0. Repeat alerts never come closer than ten minutes apart, so a Re-alert setting of 1 to 9 minutes repeats every ten, and an alert about an old leak gives its date. Simulate a Leak goes at normal priority and no longer calls itself a real leak, and the valve is read back after about 20 seconds, so a slow valve has time to close. Clear a Leak Record refuses a sensor that still reads wet. The record of confirmed leaks is written more safely.
 

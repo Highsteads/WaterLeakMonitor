@@ -39,6 +39,59 @@
         </ConfigUI>
     </MenuItem>
 
+    <MenuItem id="acknowledgeLeak">
+        <Name>Acknowledge a Leak...</Name>
+        <CallbackMethod>acknowledgeLeak</CallbackMethod>
+        <ButtonTitle>Acknowledge</ButtonTitle>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="all" method="watchedSensorChoices" dynamicReload="true"/>
+            </Field>
+            <Field id="label_ack_info" type="label">
+                <Label>Stops the repeat alerts for a confirmed leak. The leak stays on record, the status device still shows it, and Leak Cleared runs when the sensor has read dry for a minute. Nothing is switched.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+
+    <MenuItem id="pauseSensor">
+        <Name>Pause a Sensor...</Name>
+        <CallbackMethod>pauseSensor</CallbackMethod>
+        <ButtonTitle>Pause</ButtonTitle>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="">
+                <Label>Sensor:</Label>
+                <List class="self" filter="" method="watchedSensorChoices" dynamicReload="true"/>
+            </Field>
+            <Field id="minutes" type="textfield" defaultValue="60">
+                <Label>Minutes:</Label>
+            </Field>
+            <Field id="label_pause_info" type="label">
+                <Label>The sensor gives no alerts and nothing is switched for it until the pause ends (1 to 1440 minutes). If it still reads wet then, it is checked again from the start. A pause survives a restart.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+
+    <MenuItem id="resumeSensor">
+        <Name>Resume a Sensor...</Name>
+        <CallbackMethod>resumeSensor</CallbackMethod>
+        <ButtonTitle>Resume</ButtonTitle>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="paused" method="pausedSensorChoices" dynamicReload="true"/>
+            </Field>
+            <Field id="label_resume_info" type="label">
+                <Label>Ends a pause now. The sensor is checked again from the start.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+
+    <MenuItem id="showLeakHistory">
+        <Name>Show Leak History</Name>
+        <CallbackMethod>showLeakHistory</CallbackMethod>
+    </MenuItem>
+
     <MenuItem id="toggleTimestamps">
         <Name>Toggle Timestamps in Log (on/off)</Name>
         <CallbackMethod>menuToggleTimestamps</CallbackMethod>

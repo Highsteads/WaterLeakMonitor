@@ -14,17 +14,19 @@ Make one with **New Device**, choosing **Water Leak Monitor** as the type and **
 - **Every watched sensor** shows them all together, which suits a single "is the house dry?" on a control page.
 - **One sensor** shows only that one, so you can have a device per room. A sensor chosen here is watched even if you have not picked it in **Configure**, so you can set the plugin up from devices alone. If you then disable the device, or turn its communication off, the sensor is no longer watched unless it is also picked in **Configure**; the Event Log warns you when that happens.
 
-The device reads **on** while a leak is confirmed and **off** when everything is dry. In Indigo's device list it reads `leak`, `dry`, `checking` or `not answering`, with a tripped icon for a leak and an error icon while a sensor is not answering. While the plugin is stopped its **Status** reads `not watching`. It also has these states, which you can show on a control page or use in a trigger:
+The device reads **on** while a leak is confirmed and **off** when everything is dry. In Indigo's device list it reads `leak`, `dry`, `checking`, `not answering` or `paused`, with a tripped icon for a leak and an error icon while a sensor is not answering. While the plugin is stopped its **Status** reads `not watching`. It also has these states, which you can show on a control page or use in a trigger:
 
 | State | What it holds |
 |---|---|
-| **Status** | `dry`, `checking` (wet, waiting for the second look), `leak`, `not answering`, `no sensor`, or `not watching` (the plugin is stopped) |
+| **Status** | `dry`, `checking` (wet, waiting for the second look), `leak`, `not answering`, `paused` (a sensor is paused and none of the others is leaking, checking or not answering), `no sensor`, or `not watching` (the plugin is stopped) |
 | **Sensors leaking** | How many sensors have a confirmed leak |
 | **Leaking sensors** | Their names, such as "Kitchen Under Sink and Bathroom Boiler" |
 | **Leaking since** | When the first of those leaks was confirmed |
 | **Sensors watched** | How many sensors the device covers |
 | **Sensors not answering** | How many of them Indigo shows with an error, are disabled, or cannot be found |
 | **Sensors not answering (names)** | Their names |
+| **Sensors paused** | How many of them are paused with **Pause a Sensor** |
+| **Sensors paused (names and until when)** | Such as "Kitchen Under Sink until 3:42pm". A paused sensor whose leak is still on record adds "(leak on record, no repeat alerts)" |
 | **Last leak at** | The sensor that found the most recent leak |
 | **Last leak time** | When it was confirmed |
 | **Last dry again time** | When the most recent confirmed leak dried up |

@@ -7,7 +7,16 @@
 #              a Water Leak Status device and four trigger events up to date.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        17-12-2026
-# Version:     1.12.1
+# Version:     1.13.0
+#
+# v1.13.0 (17-12-2026, Claude Opus 5.5): five small features rivals have, each
+# off or unchanged by default. Acknowledge a Leak stops the repeat alerts for a
+# confirmed leak without clearing it. Pause a Sensor (1 to 1440 minutes, kept in
+# paused_sensors.json through a restart) and Resume a Sensor; a sensor still wet
+# when the pause ends is checked from scratch. An optional freeze warning from a
+# sensor's own temperature. The alert says the sensor's room (its Indigo device
+# folder). The last 20 confirmed leaks are kept in leak_history.json and shown by
+# Show Leak History.
 #
 # v1.12.1 (17-12-2026, Claude Opus 5.5): fold-ins from the independent audit of
 # 1.12.0. A re-alert never comes inside the ten-minute urgent floor and moves it
@@ -133,7 +142,7 @@ import sys as _sys
 import tempfile as _tempfile
 import threading as _threading
 import time as _time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 _sys.path.insert(0, _os.getcwd())
 try:
@@ -211,6 +220,15 @@ STATE_TIME_FORMAT   = "%Y-%m-%d %H:%M:%S"
 
 LEAK_FILE_NAME      = "confirmed_leaks.json"
 LEAK_FILE_VERSION   = 1
+PAUSE_FILE_NAME     = "paused_sensors.json"     # 1.13.0: sensors paused, and until when
+HISTORY_FILE_NAME   = "leak_history.json"       # 1.13.0: the last confirmed leaks
+EXTRA_FILE_VERSION  = 1
+HISTORY_KEEP        = 20    # confirmed leaks kept in the history
+
+PAUSE_MIN_MINUTES   = 1
+PAUSE_MAX_MINUTES   = 1440  # a day at most, so a pause cannot be forgotten for good
+FREEZE_GAP          = 6 * 3600  # at most one freeze warning per sensor every 6 hours
+FREEZE_HYSTERESIS   = 1.0   # back above the limit plus one degree before "warm again"
 
 TITLE_MAX           = 250   # Pushover title limit
 BODY_MAX            = 1024  # Pushover body limit (truncated silently above it)
@@ -234,6 +252,7 @@ STATUS_UI_TEXT = {
     "leak":          "leak",
     "checking":      "checking",
     "not answering": "not answering",
+    "paused":        "paused",
     "no sensor":     "no sensor",
     "dry":           "dry",
 }
@@ -255,6 +274,35 @@ def _as_int(value, default):
         return int(str(value).strip())
     except (ValueError, TypeError):
         return default
+
+
+def _now():
+    """The wall clock. One seam, so tests can move it (pauses use wall time,
+    as a pause must survive a restart and monotonic time does not)."""
+    return datetime.now()
+
+
+def _as_float(value):
+    """A number from a setting or a device state, or None when blank or not a number."""
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        number = float(text)
+    except (ValueError, TypeError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def _say_degrees(value):
+    """12 -> '12 degrees', 2.5 -> '2.5 degrees'."""
+    if float(value).is_integer():
+        return f"{int(value)} degrees"
+    return f"{round(float(value), 1)} degrees"
 
 
 def _parse_ids(value):
@@ -404,6 +452,11 @@ class _Watch:
         self.quiet_notified      = False   # told the sensor has not been heard from for days
         self.battery_notified    = False   # told the sensor's battery is low
         self.health_next         = 0.0     # earliest monotonic time to retry a health notice
+        self.acknowledged        = False   # 1.13.0: someone acknowledged this confirmed leak
+        self.freeze_cold         = False   # 1.13.0: read below the freeze limit, not yet warm again
+        self.freeze_told         = False   # the cold warning for this cold spell was delivered
+        self.freeze_next         = 0.0     # earliest monotonic time for another cold warning
+        self.freeze_retry_at     = 0.0     # earliest monotonic time to retry an undelivered one
 
     @property
     def not_answering(self):
@@ -420,6 +473,7 @@ class _Watch:
         self.alert_retry_at   = 0.0
         self.dry_since        = None
         self.wet_after_outage = False
+        self.acknowledged     = False
 
 
 class Plugin(indigo.PluginBase):
@@ -446,6 +500,8 @@ class Plugin(indigo.PluginBase):
         self._leak_file_lock     = _threading.RLock()   # one save at a time (loop, menus, devices)
         self._leak_file          = self._leak_file_path(pluginId)
         self._orphan_leaks       = self._load_leak_file()   # confirmed leaks with no watch yet
+        self._paused             = self._load_pauses()      # sensor id -> datetime the pause ends
+        self._history            = self._load_history()     # the last confirmed leaks, oldest first
         self._load_prefs(pluginPrefs, first_load=True)
 
         if not self.email_to:
@@ -476,6 +532,7 @@ class Plugin(indigo.PluginBase):
         self.tell_when_dry     = as_bool(prefs.get("tellWhenDry"), False)
         self.quiet_days        = max(0, _as_int(prefs.get("quietDays"), 0))
         self.low_battery       = min(100, max(0, _as_int(prefs.get("lowBatteryPercent"), 0)))
+        self.freeze_below      = _as_float(prefs.get("freezeWarnBelow"))   # None = off
         new_shutoff            = max(0, _as_int(prefs.get("shutoffDeviceId"), 0))
         command                = str(prefs.get("shutoffCommand", "off") or "off").strip().lower()
         self.shutoff_command   = "on" if command == "on" else "off"
@@ -520,6 +577,9 @@ class Plugin(indigo.PluginBase):
             if number < 0 or (top is not None and number > top):
                 limit = f" from 0 to {top}" if top is not None else ""
                 errors[key] = f"Enter a whole number{limit}, or 0 for off."
+        freeze = str(valuesDict.get("freezeWarnBelow", "") or "").strip()
+        if freeze and _as_float(freeze) is None:
+            errors["freezeWarnBelow"] = "Enter a number of degrees, or leave this blank for off."
         email = str(valuesDict.get("alertEmail", "") or "").strip()
         if email and "@" not in email:
             errors["alertEmail"] = "This does not look like an email address."
@@ -660,6 +720,7 @@ class Plugin(indigo.PluginBase):
             "responded":     bool(watch.responded),
             "response_text": watch.response_text or "",
             "alert_sent":    bool(watch.alert_sent),
+            "acknowledged":  bool(watch.acknowledged),
         }
 
     def _restore_leak(self, watch, entry):
@@ -674,6 +735,7 @@ class Plugin(indigo.PluginBase):
         watch.responded      = as_bool(entry.get("responded"), True)
         watch.response_text  = str(entry.get("response_text", "") or "")
         watch.alert_sent     = as_bool(entry.get("alert_sent"), False)
+        watch.acknowledged   = as_bool(entry.get("acknowledged"), False)   # absent before 1.13.0
         watch.name           = str(entry.get("name", "") or watch.name)
         now = _time.monotonic()
         watch.realert_at     = now + self._realert_gap()
@@ -683,38 +745,413 @@ class Plugin(indigo.PluginBase):
             f"{since.strftime('%d-%m-%Y')} is still on record, so it is not responded to again.")
 
     def _save_leak_file(self):
-        """Write every confirmed leak (watched or not) to disk, utf-8, atomically:
-        a unique temporary file in the same folder, flushed and synced, then
-        renamed over the record. One save at a time, so the loop, a menu and a
-        device start or stop cannot write over each other."""
+        """Write every confirmed leak (watched or not) to disk."""
         path = self._leak_file
         if not path:
             return
         with self._leak_file_lock:
-            temp = None
             try:
                 leaks = {str(dev_id): entry for dev_id, entry in list(self._orphan_leaks.items())}
                 for watch in list(self.watches.values()):
                     if watch.confirmed:
                         leaks[str(watch.dev_id)] = self._leak_entry(watch)
+            except Exception as exc:
+                self.logger.error(f"Could not save the record of confirmed leaks: {exc}")
+                return
+            self._write_json(path, {"version": LEAK_FILE_VERSION, "leaks": leaks},
+                             "the record of confirmed leaks")
+
+    def _write_json(self, path, data, what):
+        """Write data to path, utf-8, atomically: a unique temporary file in the
+        same folder, flushed and synced, then renamed over the old one. One
+        write at a time, so the loop, a menu and a device start or stop cannot
+        write over each other. A failure is logged, never raised."""
+        with self._leak_file_lock:
+            temp = None
+            try:
                 folder = _os.path.dirname(path)
                 _os.makedirs(folder, exist_ok=True)
-                handle_fd, temp = _tempfile.mkstemp(prefix=LEAK_FILE_NAME + ".", suffix=".tmp",
-                                                    dir=folder)
+                handle_fd, temp = _tempfile.mkstemp(prefix=_os.path.basename(path) + ".",
+                                                    suffix=".tmp", dir=folder)
                 with _os.fdopen(handle_fd, "w", encoding="utf-8") as handle:
-                    _json.dump({"version": LEAK_FILE_VERSION, "leaks": leaks}, handle, indent=1)
+                    _json.dump(data, handle, indent=1)
                     handle.flush()
                     _os.fsync(handle.fileno())
                 _os.replace(temp, path)
                 temp = None
             except Exception as exc:
-                self.logger.error(f"Could not save the record of confirmed leaks: {exc}")
+                self.logger.error(f"Could not save {what}: {exc}")
             finally:
                 if temp:
                     try:
                         _os.remove(temp)
                     except OSError:
                         pass
+
+    def _data_file(self, name):
+        """A file beside the leak record, or None when there is no leak record path."""
+        if not self._leak_file:
+            return None
+        return _os.path.join(_os.path.dirname(self._leak_file), name)
+
+    def _read_extra(self, name, key, kind, what):
+        """The `key` part of a 1.13.0 data file, or None if missing. A damaged
+        file is warned about once and read as empty."""
+        path = self._data_file(name)
+        if not path or not _os.path.exists(path):
+            return None
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = _json.load(handle)
+            if not isinstance(data, dict) or data.get("version") != EXTRA_FILE_VERSION:
+                raise ValueError("not a version 1 file")
+            found = data.get(key)
+            if not isinstance(found, kind):
+                raise ValueError(f"no {key} list")
+            return found
+        except Exception as exc:
+            self.logger.warning(f"The saved {what} could not be read ({exc}), so the plugin "
+                                f"starts with none.")
+            return None
+
+    # ----------------------------------------------------------------
+    # Paused sensors (1.13.0), kept on disk so a pause survives a restart
+    # ----------------------------------------------------------------
+
+    def _load_pauses(self):
+        """{sensor id: datetime the pause ends}. A pause that ended while the
+        plugin was stopped is dropped: that sensor is checked from scratch."""
+        found = {}
+        for key, entry in (self._read_extra(PAUSE_FILE_NAME, "paused", dict, "list of paused "
+                                            "sensors") or {}).items():
+            dev_id = _as_int(key, 0)
+            until = entry.get("until") if isinstance(entry, dict) else None
+            try:
+                until = datetime.strptime(str(until), STATE_TIME_FORMAT)
+            except (ValueError, TypeError):
+                continue
+            if dev_id <= 0:
+                continue
+            name = str(entry.get("name") or f"sensor {dev_id}")
+            if until <= _now():
+                self.logger.info(f"The pause on {name} ended while the plugin was stopped, so "
+                                 f"it is watched again from scratch.")
+                continue
+            found[dev_id] = until
+            self.logger.info(f"{name} is still paused until {_say_when(until)}, so it gives no "
+                             f"alerts until then.")
+        return found
+
+    def _save_pauses(self):
+        path = self._data_file(PAUSE_FILE_NAME)
+        if not path:
+            return
+        paused = {str(dev_id): {"until": until.strftime(STATE_TIME_FORMAT),
+                                "name": self._sensor_name(dev_id)}
+                  for dev_id, until in list(self._paused.items())}
+        self._write_json(path, {"version": EXTRA_FILE_VERSION, "paused": paused},
+                         "the list of paused sensors")
+
+    def _is_paused(self, dev_id):
+        return dev_id in self._paused
+
+    def _pause_sensor(self, dev_id, minutes):
+        """Pause one watched sensor for 1 to 1440 minutes. Returns True if paused."""
+        minutes_n = _as_int(minutes, 0)
+        if dev_id not in self.watches:
+            self.logger.error("Choose a sensor Water Leak Monitor watches to pause it.")
+            return False
+        if not PAUSE_MIN_MINUTES <= minutes_n <= PAUSE_MAX_MINUTES:
+            self.logger.error(f"A pause must be from {PAUSE_MIN_MINUTES} to {PAUSE_MAX_MINUTES} "
+                              f"minutes, so {self._sensor_name(dev_id)} was not paused.")
+            return False
+        watch = self.watches[dev_id]
+        watch.name = self._sensor_name(dev_id) if dev_id in indigo.devices else watch.name
+        until = _now() + timedelta(minutes=minutes_n)
+        self._paused[dev_id] = until
+        if not watch.confirmed:
+            watch.confirm_at  = None     # a check in progress is dropped; it starts again after
+            watch.wet_seen_at = None
+        self._save_pauses()
+        length = _describe_duration(minutes_n * 60)
+        if watch.confirmed:
+            self.logger.warning(
+                f"{watch.name} is paused for {length}, until {_say_when(until)}, while its "
+                f"confirmed leak is still on record. No repeat alerts are sent for it until "
+                f"then, and it still shows as a leak.")
+        else:
+            self.logger.info(
+                f"{watch.name} is paused for {length}, until {_say_when(until)}. It gives no "
+                f"alerts and nothing is switched for it until then. If it still reads wet when "
+                f"the pause ends, it is checked again from the start.")
+        return True
+
+    def _end_pause(self, dev_id, by_hand=False):
+        """End a pause: the sensor is read again from scratch, so a wet reading
+        starts a fresh five second check."""
+        if self._paused.pop(dev_id, None) is None:
+            return False
+        watch = self.watches.get(dev_id)
+        name = watch.name if watch else self._sensor_name(dev_id)
+        if watch is not None:
+            watch.last_state = None
+            if not watch.confirmed:
+                watch.confirm_at  = None
+                watch.wet_seen_at = None
+        self._save_pauses()
+        how = "was resumed by hand" if by_hand else "has ended"
+        self.logger.info(f"The pause on {name} {how}, so it is watched again from scratch.")
+        return True
+
+    def _check_pause(self, watch):
+        """True while the sensor is paused (the tick then leaves it alone);
+        ends a pause whose time is up."""
+        until = self._paused.get(watch.dev_id)
+        if until is None:
+            return False
+        if _now() >= until:
+            self._end_pause(watch.dev_id)
+            return False
+        return True
+
+    def _paused_text(self, watches):
+        """'Kitchen Under Sink until 3:42pm', with a leak still on record said."""
+        said = []
+        for watch in watches:
+            until = self._paused.get(watch.dev_id)
+            if until is None:
+                continue
+            text = f"{watch.name} until {_say_when(until)}"
+            if watch.confirmed:
+                text += " (leak on record, no repeat alerts)"
+            said.append(text)
+        return _join_names(said)
+
+    # ----------------------------------------------------------------
+    # Leak history (1.13.0)
+    # ----------------------------------------------------------------
+
+    def _load_history(self):
+        found = self._read_extra(HISTORY_FILE_NAME, "leaks", list, "leak history") or []
+        return [entry for entry in found if isinstance(entry, dict)][-HISTORY_KEEP:]
+
+    def _add_history(self, name, dev_id, since, response_text, alerted, acknowledged, how):
+        """Keep one ended confirmed leak, the newest last, HISTORY_KEEP at most."""
+        ended = _now()
+        self._history.append({
+            "sensor":        str(name),
+            "sensor_id":     int(dev_id),
+            "confirmed_at":  since.strftime(STATE_TIME_FORMAT) if since else "",
+            "ended_at":      ended.strftime(STATE_TIME_FORMAT),
+            "seconds":       int((ended - since).total_seconds()) if since else None,
+            "how":           how,
+            "response_text": str(response_text or ""),
+            "alerted":       bool(alerted),
+            "acknowledged":  bool(acknowledged),
+        })
+        self._history = self._history[-HISTORY_KEEP:]
+        path = self._data_file(HISTORY_FILE_NAME)
+        if path:
+            self._write_json(path, {"version": EXTRA_FILE_VERSION, "leaks": self._history},
+                             "the leak history")
+
+    @staticmethod
+    def _history_sentence(entry):
+        """One past leak in plain sentences."""
+        name = str(entry.get("sensor") or "a sensor")
+        try:
+            since = datetime.strptime(str(entry.get("confirmed_at")), STATE_TIME_FORMAT)
+        except (ValueError, TypeError):
+            since = None
+        try:
+            ended = datetime.strptime(str(entry.get("ended_at")), STATE_TIME_FORMAT)
+        except (ValueError, TypeError):
+            ended = None
+        if since:
+            text = f"{name} found a leak at {_say_clock(since)} on {since.day} " \
+                   f"{_MONTHS[since.month - 1]} {since.year}."
+        else:
+            text = f"{name} found a leak."
+        if ended:
+            seconds = entry.get("seconds")
+            length = (f", {_describe_duration(seconds)} later"
+                      if isinstance(seconds, (int, float)) else "")
+            if entry.get("how") == "by hand":
+                text += f" Its record was cleared by hand at {_say_when(ended)}{length}."
+            else:
+                text += f" It read dry again at {_say_when(ended)}{length}."
+        done = str(entry.get("response_text") or "").strip()
+        text += f" {done}" if done else " Nothing was switched."
+        text += " An alert was sent." if entry.get("alerted") else " No alert got through."
+        if entry.get("acknowledged"):
+            text += " It was acknowledged."
+        return text
+
+    def showLeakHistory(self, valuesDict=None, typeId=None):
+        """Menu: Show Leak History - the last confirmed leaks, as sentences."""
+        current = [w for w in self.watches.values() if w.confirmed]
+        if not self._history and not current:
+            self.logger.info("No confirmed leak is on record yet.")
+            return
+        count = len(self._history)
+        if count == 1:
+            self.logger.info("Leak history, one confirmed leak:")
+        elif count:
+            self.logger.info(f"Leak history, the last {count} confirmed leaks, oldest first:")
+        for entry in self._history:
+            self.logger.info(self._history_sentence(entry))
+        for watch in current:
+            since = watch.leaking_since
+            when = f" since {_say_when(since)}" if since else ""
+            self.logger.info(f"{watch.name} has a confirmed leak on record{when}, which has not "
+                             f"read dry yet.")
+
+    # ----------------------------------------------------------------
+    # Acknowledge (1.13.0)
+    # ----------------------------------------------------------------
+
+    def _acknowledge(self, sensor_id):
+        """Stop the repeat alerts for a confirmed leak (one sensor, or every one
+        for 0), without clearing it: the latch, the status device and Leak
+        Cleared stay as they are."""
+        done = [w for w in self.watches.values()
+                if w.confirmed and not w.acknowledged and sensor_id in (0, w.dev_id)]
+        if not done:
+            self.logger.info("There is no confirmed leak to acknowledge.")
+            return False
+        for watch in done:
+            watch.acknowledged = True
+        self._save_leak_file()
+        names = _join_names([w.name for w in done])
+        self.logger.warning(
+            f"The leak at {names} {'is' if len(done) == 1 else 'are'} acknowledged, so no more "
+            f"repeat alerts are sent for {'it' if len(done) == 1 else 'them'}. "
+            f"{'It stays' if len(done) == 1 else 'They stay'} on record until the sensor has "
+            f"read dry for a minute.")
+        return True
+
+    def acknowledgeLeak(self, valuesDict=None, typeId=None):
+        """Menu: Acknowledge a Leak."""
+        self._acknowledge(_as_int((valuesDict or {}).get("sensorId"), 0))
+        return True
+
+    def acknowledgeLeakAction(self, pluginAction, dev=None, callerWaitingForResult=None):
+        """Action: Acknowledge a Leak."""
+        self._acknowledge(_as_int(pluginAction.props.get("sensorId"), 0))
+
+    def pauseSensor(self, valuesDict=None, typeId=None):
+        """Menu: Pause a Sensor (menu dialogs are not validated, so it is checked here)."""
+        values = valuesDict or {}
+        self._pause_sensor(_as_int(values.get("sensorId"), 0), values.get("minutes"))
+        return True
+
+    def pauseSensorAction(self, pluginAction, dev=None, callerWaitingForResult=None):
+        """Action: Pause a Sensor."""
+        self._pause_sensor(_as_int(pluginAction.props.get("sensorId"), 0),
+                           pluginAction.props.get("minutes"))
+
+    def _resume(self, sensor_id):
+        ids = [d for d in list(self._paused) if sensor_id in (0, d)]
+        if not ids:
+            self.logger.info("No sensor is paused.")
+            return
+        for dev_id in ids:
+            self._end_pause(dev_id, by_hand=True)
+
+    def resumeSensor(self, valuesDict=None, typeId=None):
+        """Menu: Resume a Sensor."""
+        self._resume(_as_int((valuesDict or {}).get("sensorId"), 0))
+        return True
+
+    def resumeSensorAction(self, pluginAction, dev=None, callerWaitingForResult=None):
+        """Action: Resume a Sensor."""
+        self._resume(_as_int(pluginAction.props.get("sensorId"), 0))
+
+    def validateActionConfigUi(self, valuesDict, typeId, actionId):
+        """Pause a Sensor: a watched sensor and 1 to 1440 minutes."""
+        errors = indigo.Dict()
+        if typeId == "pauseSensor":
+            if _as_int(valuesDict.get("sensorId"), 0) <= 0:
+                errors["sensorId"] = "Choose the sensor to pause."
+            minutes = _as_int(valuesDict.get("minutes"), 0)
+            if not PAUSE_MIN_MINUTES <= minutes <= PAUSE_MAX_MINUTES:
+                errors["minutes"] = (f"Enter a whole number of minutes from {PAUSE_MIN_MINUTES} "
+                                     f"to {PAUSE_MAX_MINUTES}.")
+        if errors:
+            return (False, valuesDict, errors)
+        return (True, valuesDict)
+
+    # ----------------------------------------------------------------
+    # Room and freeze warning (1.13.0)
+    # ----------------------------------------------------------------
+
+    def _place(self, dev_id, name):
+        """The sensor's name with 'in <folder>' when it sits in an Indigo device
+        folder whose name it does not already carry. Just the name otherwise."""
+        try:
+            folder_id = getattr(indigo.devices[dev_id], "folderId", 0) or 0
+            if not folder_id:
+                return name
+            room = str(indigo.devices.folders[folder_id].name or "").strip()
+        except Exception:
+            return name
+        if not room or room.lower() in str(name).lower():
+            return name
+        return f"{name} in {room}"
+
+    @staticmethod
+    def _sensor_temperature(sensor):
+        """The sensor's own temperature, or None: a 'temperature' state, or
+        sensorValue only on a device whose type says it is a temperature."""
+        states = getattr(sensor, "states", {}) or {}
+        if "temperature" in states:
+            return _as_float(states.get("temperature"))
+        if "sensorValue" in states:
+            sub = getattr(sensor, "subType", None)
+            enum = getattr(getattr(indigo, "kSensorDeviceSubType", None), "Temperature", None)
+            if sub is not None and (sub == enum or str(sub).split(".")[-1].lower() == "temperature"):
+                return _as_float(states.get("sensorValue"))
+        return None
+
+    def _check_freeze(self, watch, sensor, now):
+        """Optional: one normal-priority warning when the sensor reads below the
+        freeze limit, one when it is back above the limit plus a degree. At most
+        one cold warning per sensor every six hours. No temperature: skipped."""
+        if self.freeze_below is None:
+            return
+        temp = self._sensor_temperature(sensor)
+        if temp is None:
+            return
+        limit = self.freeze_below
+        if temp < limit:
+            if watch.freeze_told or now < watch.freeze_retry_at:
+                return
+            if now < watch.freeze_next:
+                watch.freeze_cold = True     # inside the six hours: no second warning
+                return
+            watch.freeze_cold = True
+            place = self._place(watch.dev_id, sensor.name)
+            body = (f"{place} reads {_say_degrees(temp)}, below the {_say_degrees(limit)} you "
+                    f"chose, so the pipes near it could freeze. Keep the heating on or lag the "
+                    f"pipes.")
+            self.logger.warning(f"{place} reads {_say_degrees(temp)}, below the freeze limit")
+            if self._send_status_notice(f"Freezing at {place}", body):
+                watch.freeze_told = True
+                watch.freeze_next = now + FREEZE_GAP
+            else:
+                watch.freeze_retry_at = now + ALERT_RETRY_BACKOFF
+        elif temp > limit + FREEZE_HYSTERESIS and watch.freeze_cold:
+            told = watch.freeze_told
+            watch.freeze_cold = False
+            watch.freeze_told = False
+            watch.freeze_retry_at = 0.0
+            if told:
+                place = self._place(watch.dev_id, sensor.name)
+                self.logger.info(f"{place} reads {_say_degrees(temp)}, above the freeze limit again")
+                self._send_status_notice(
+                    f"Warmer at {place}",
+                    f"{place} reads {_say_degrees(temp)} again, back above the "
+                    f"{_say_degrees(limit)} freeze limit.")
 
     # ----------------------------------------------------------------
     # Lists for the dialogs
@@ -756,6 +1193,13 @@ class Plugin(indigo.PluginBase):
         if filter == "all":
             return [("0", "Every sensor")] + found
         return found
+
+    def pausedSensorChoices(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Resume a Sensor: every paused sensor, with when its pause ends."""
+        found = sorted(((str(dev_id), f"{self._sensor_name(dev_id)} (until {_say_when(until)})")
+                        for dev_id, until in self._paused.items()),
+                       key=lambda pair: pair[1].lower())
+        return [("0", "Every paused sensor")] + found
 
     def shutoffDeviceChoices(self, filter="", valuesDict=None, typeId="", targetId=0):
         """Configure: relays and dimmers (valves, plugs) that can be turned off."""
@@ -965,13 +1409,16 @@ class Plugin(indigo.PluginBase):
                 watches = list(self.watches.values())
             leaking  = [w for w in watches if w.confirmed]
             checking = [w for w in watches if w.confirm_at is not None and not w.confirmed]
-            silent   = [w for w in watches if w.not_answering]
+            paused   = [w for w in watches if self._is_paused(w.dev_id)]
+            silent   = [w for w in watches if w.not_answering and not self._is_paused(w.dev_id)]
             if leaking:
                 status = "leak"
             elif checking:
                 status = "checking"
             elif silent:
                 status = "not answering"
+            elif paused:
+                status = "paused"
             elif not watches:
                 status = "no sensor"
             else:
@@ -986,6 +1433,8 @@ class Plugin(indigo.PluginBase):
                 "sensorsWatched":      len(watches),
                 "sensorsNotAnswering": len(silent),
                 "notAnsweringSensors": _join_names([w.name for w in silent]),
+                "sensorsPaused":       len(paused),
+                "pausedSensors":       self._paused_text(paused),
             }, ui={"onOffState": STATUS_UI_TEXT[status]})
             self._set_status_image(dev_id, status)
 
@@ -1121,8 +1570,9 @@ class Plugin(indigo.PluginBase):
             return
         self.logger.error(f"[!] POSSIBLE LEAK at {name}: it read wet, then stopped answering "
                           f"({reason}) before the retest")
-        title = f"Possible water leak at {name}"
-        body = (f"{name} read wet at {_say_when(watch.possible_at)}, then stopped answering "
+        place = self._place(watch.dev_id, name)
+        title = f"Possible water leak at {place}"
+        body = (f"{place} read wet at {_say_when(watch.possible_at)}, then stopped answering "
                 f"before the {QUICK_RETEST_DELAY} second check, so Water Leak Monitor cannot "
                 f"tell whether there is a leak. {_sentence_start(_reason_phrase(reason))}. "
                 f"Check it now.")
@@ -1214,11 +1664,15 @@ class Plugin(indigo.PluginBase):
         try:
             sensor = indigo.devices[watch.dev_id]
         except KeyError:
+            if self._check_pause(watch):
+                return
             watch.missing = True
             self._log_sensor_missing(watch)
             self._sensor_lost(watch, watch.name, REASON_MISSING, now)
             return
         watch.name = sensor.name
+        if self._check_pause(watch):
+            return      # paused: no alerts, no response, no notices until it ends
         if watch.missing:
             watch.missing          = False
             watch.missing_log_next = 0.0
@@ -1237,6 +1691,7 @@ class Plugin(indigo.PluginBase):
             return
         self._note_sensor_back(watch, sensor, wet)
         self._check_health(watch, sensor, now)
+        self._check_freeze(watch, sensor, now)
 
         if not wet:
             if watch.confirmed:
@@ -1263,7 +1718,10 @@ class Plugin(indigo.PluginBase):
             # the urgent alert once per return, no more often than URGENT_FLOOR.
             # No second shut-off or action group (watch.responded stays set).
             watch.wet_after_outage = False
-            if watch.alert_sent:
+            if watch.acknowledged:
+                self.logger.warning(f"[!] LEAK STILL WET after the sensor returned "
+                                    f"({sensor.name}); it is acknowledged, so no new alert")
+            elif watch.alert_sent:
                 if now >= watch.urgent_next:
                     self.logger.warning(f"[!] LEAK STILL WET after the sensor returned "
                                         f"({sensor.name}) - alerting again")
@@ -1297,7 +1755,10 @@ class Plugin(indigo.PluginBase):
     def _deliver(self, watch, now, lost_reason=None):
         """A confirmed leak's alert: send it until one channel takes it, then
         repeat it every reAlertMinutes if set. Runs whether or not the sensor is
-        answering, so a leak is never dropped because its sensor went quiet."""
+        answering, so a leak is never dropped because its sensor went quiet.
+        An acknowledged leak gets no more alerts (1.13.0)."""
+        if watch.acknowledged:
+            return
         if not watch.alert_sent:
             if now < watch.alert_retry_at:
                 return
@@ -1349,7 +1810,7 @@ class Plugin(indigo.PluginBase):
         """A confirmed leak: latch it, respond, record it and run the triggers.
         Alerts are sent by the caller (and retried until delivered)."""
         watch.confirmed     = True
-        watch.leaking_since = datetime.now()
+        watch.leaking_since = _now()
         if not watch.responded:
             watch.responded     = True
             watch.response_text = self._run_response(watch.name)
@@ -1372,6 +1833,9 @@ class Plugin(indigo.PluginBase):
             "lastClearedTime": datetime.now().strftime(STATE_TIME_FORMAT),
         })
         self._fire_event("leakCleared", watch.dev_id)
+        self._add_history(watch.name, watch.dev_id, since, watch.response_text,
+                          watch.alert_sent, watch.acknowledged,
+                          "by hand" if by_hand else "dry")
         if self.tell_when_dry and not by_hand:
             body = f"{watch.name} is dry again."
             if since:
@@ -1560,7 +2024,8 @@ class Plugin(indigo.PluginBase):
     def _send_alerts(self, watch, still=False, lost_reason=None):
         """Send Email+ and Pushover alerts for a leak. Returns True if AT LEAST
         ONE channel took it, so the caller only latches on a real hand-over."""
-        title, body = self._compose_alert(watch.name, watch.leaking_since,
+        title, body = self._compose_alert(self._place(watch.dev_id, watch.name),
+                                          watch.leaking_since,
                                           watch.response_text, still=still,
                                           lost_reason=lost_reason)
         return self._send_urgent(title, body)
@@ -1770,6 +2235,13 @@ class Plugin(indigo.PluginBase):
                     continue
                 self._orphan_leaks.pop(dev_id)
                 cleared.append(name)
+                try:
+                    since = datetime.strptime(str(entry.get("since", "")), STATE_TIME_FORMAT)
+                except (ValueError, TypeError):
+                    since = None
+                self._add_history(name, dev_id, since, entry.get("response_text", ""),
+                                  as_bool(entry.get("alert_sent"), False),
+                                  as_bool(entry.get("acknowledged"), False), "by hand")
                 self.logger.info(f"The leak record for '{name}' was cleared by hand")
                 self._fire_event("leakCleared", dev_id)
         self._save_leak_file()
@@ -1812,6 +2284,24 @@ class Plugin(indigo.PluginBase):
             except KeyError:
                 line = f"ID {dev_id} - NOT FOUND ({self._sensor_source(dev_id)})"
             extras.append((f"Leak sensor {number}:", line))
+        for watch in self.watches.values():
+            if self._is_paused(watch.dev_id):
+                extras.append(("Paused:", self._paused_text([watch])))
+            if watch.confirmed and watch.acknowledged:
+                extras.append(("Acknowledged:", f"the leak at {watch.name}, no repeat alerts"))
+        if self.freeze_below is None:
+            freeze = "off"
+        else:
+            freeze = f"below {_say_degrees(self.freeze_below)}"
+            no_temp = []
+            for dev_id in ids:
+                try:
+                    if self._sensor_temperature(indigo.devices[dev_id]) is None:
+                        no_temp.append(self._sensor_name(dev_id))
+                except KeyError:
+                    continue
+            if no_temp:
+                freeze += f" (no temperature on {_join_names(no_temp)}, so skipped)"
         if self.shutoff_device_id:
             shutoff = f"turn {self.shutoff_command} {self._sensor_name(self.shutoff_device_id)}"
         else:
@@ -1823,6 +2313,8 @@ class Plugin(indigo.PluginBase):
             ("Alert email:",       self.email_to or "(not set)"),
             ("Leak priority:",     "emergency" if self.leak_priority == "2" else "high"),
             ("Re-alert every:",    f"{self.realert_minutes} min" if self.realert_minutes > 0 else "off"),
+            ("Freeze warning:",    freeze),
+            ("Leak history:",      f"{len(self._history)} of the last {HISTORY_KEEP} kept"),
             ("Timestamps in Log:", "ON" if self.timestamp_enabled else "OFF"),
         ]
         if log_startup_banner:

@@ -71,6 +71,13 @@
         <Label>A sensor with a flat battery can go quiet without Indigo showing an error. Each warning is sent once, at normal priority. 0 turns it off.</Label>
     </Field>
 
+    <Field type="textfield" id="freezeWarnBelow" defaultValue="">
+        <Label>Warn when a leak sensor reads below (degrees):</Label>
+    </Field>
+    <Field id="label_freeze_info" type="label">
+        <Label>Optional, blank is off. Uses a sensor's own temperature, in the units it reports. One normal-priority message when it drops below, one when it is a degree above again, at most one warning every six hours per sensor. Sensors without a temperature are skipped.</Label>
+    </Field>
+
     <Field type="separator" id="sep3"/>
 
     <Field id="label_response_info" type="label">

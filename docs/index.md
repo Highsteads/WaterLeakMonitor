@@ -22,6 +22,8 @@ You pick your sensors once, in its settings, and it watches from then on. If you
 - **Can repeat the alert** every so many minutes while the sensor stays wet, if you ask it to.
 - **Sends a test alert** from the Plugins menu, so you can check your phone and inbox get it without pouring water on the sensor.
 - **Gets ready for the next leak** once the sensor reads dry again.
+- **Lets you acknowledge a leak** to stop the repeat alerts, or **pause a sensor** for up to a day while you mop up, and keeps a **history** of the last 20 leaks.
+- **Can warn of frost** from a sensor's own temperature, and **names the room** in the alert from the sensor's device folder.
 
 ## Where to go next
 

@@ -28,6 +28,7 @@ A sensor chosen in a [Water Leak Status device](triggers.md) is watched too. If 
 | **Tell me when it is dry again** | Sends a normal-priority message when a confirmed leak has read dry for a minute. Off to start with. |
 | **Warn if not heard from for (days)** | A message once a sensor has said nothing to Indigo for this many days. Nought, the starting value, turns it off. |
 | **Warn when battery is at or below (%)** | A message once a sensor's battery reading is this low. Nought turns it off. |
+| **Warn when a leak sensor reads below (degrees)** | A frost warning. Blank, the starting value, turns it off. When a sensor's own temperature drops below this figure you get one normal-priority message, and another when it is back a degree above it. A sensor gets at most one warning every six hours. The figure is in whatever units the sensor reports, so 3 means 3 degrees Celsius for a Zigbee2MQTT sensor. A sensor that reports no temperature is skipped, and **Show Plugin Info** lists it. Built from the documents, not yet proven on a cold night here. |
 
 ## What to do about a leak
 
