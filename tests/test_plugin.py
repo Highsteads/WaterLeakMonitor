@@ -45,6 +45,10 @@ _HERE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _HERE)
 import plugin as wlm   # noqa: E402
 
+# A real IndigoSecrets.py on this Mac must never reach a test: the second
+# Pushover key is read at import, so blank it for every later settings load.
+wlm._SECRETS_PUSHOVER_USER2 = ""
+
 # A made-up device ID for the tests. The plugin has no default sensor (v1.10).
 SENSOR_ID = 1234567
 
@@ -83,6 +87,8 @@ def make_plugin(email="x@example.com", realert_minutes=0, prefs=None, install_di
     with patch.object(wlm, "install_timestamp_filter", None):
         wlm.Plugin.__init__(p, PLUGIN_ID, "Water Leak Monitor", "1.11.0", base)
     p.email_to = email            # never the real IndigoSecrets address in a test
+    if not (prefs or {}).get("pushoverUser2"):
+        p.pushover_user2 = ""     # nor a real second Pushover key from IndigoSecrets
     return p
 
 

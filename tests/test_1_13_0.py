@@ -20,7 +20,8 @@ from types import SimpleNamespace
 import pytest
 
 from _harness import indigo_stub, wlm
-from test_batch_w import A, B, VALVE, _fired, _props, _tick, _urgent, _wet, house_setup
+from test_batch_w import (A, B, VALVE, _channels, _fired, _props, _tick, _urgent, _wet,
+                          house_setup)
 from test_plugin import PLUGIN_ID, make_plugin
 from test_rebuild_1_11 import FakeStatusDevice, FakeTrigger
 
@@ -33,6 +34,7 @@ def h(monkeypatch):
     a monotonic clock) plus a wall clock for pauses and history."""
     wall = {"now": START}
     monkeypatch.setattr(wlm, "_now", lambda: wall["now"])
+    monkeypatch.setattr(wlm, "_epoch", lambda: wall["now"].timestamp())
     for house in house_setup(monkeypatch):
         house["wall"] = wall
         yield house
@@ -195,7 +197,7 @@ def test_pause_survives_a_restart(h):
     p = make_plugin(prefs={"leakSensorId": str(A)}, install_dir=folder)
     p._pause_sensor(A, 60)
     q = make_plugin(prefs={"leakSensorId": str(A)}, install_dir=folder)
-    assert q._paused == {A: START + timedelta(minutes=60)}
+    assert q._paused == {A: (START + timedelta(minutes=60)).timestamp()}
     _wet(h["s"][A])
     _tick(q, h, times=3)
     assert _props(h) == []
@@ -528,3 +530,201 @@ def test_a_wet_reading_from_before_a_pause_is_forgotten_when_it_ends(h, monkeypa
     titles = [x["msgTitle"] for x in _props(h)]
     assert not [t for t in titles if t.startswith("Possible water leak")]
     assert "Leak sensor not answering" in titles
+
+
+# -- Audit of eeba9e4, H1: a pause never stops an undelivered first alert
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_pause_keeps_retrying_an_undelivered_first_alert(h, monkeypatch, gone):
+    monkeypatch.setattr(wlm, "ALERT_RETRY_BACKOFF", 60)
+    p = make_plugin(realert_minutes=10, prefs={"leakSensorId": str(A)})
+    _channels(h, False)
+    _wet(h["s"][A])
+    _tick(p, h)
+    assert p.watches[A].confirmed and not p.watches[A].alert_sent
+    p._pause_sensor(A, 120)
+    assert any("first alert has not got through yet" in t for t in _logged(p, "warning"))
+    if gone:
+        del indigo_stub.devices[A]
+    _channels(h, True)
+    _tick(p, h, seconds=30)
+    _tick(p, h, seconds=30)
+    leak = [x for x in _urgent(h) if x["msgTitle"] == "Water leak at Kitchen Under Sink"]
+    assert len(leak) == 1 and p.watches[A].alert_sent and A in p._paused
+    if gone:
+        assert "has since stopped answering" in leak[0]["msgBody"]
+    _tick(p, h, seconds=700, times=2)
+    assert len(_urgent(h)) == 1                           # repeats stay held by the pause
+
+
+def test_pause_does_not_retry_an_acknowledged_leak(h):
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    _channels(h, False)
+    _wet(h["s"][A])
+    _tick(p, h)
+    p._acknowledge(A)
+    p._pause_sensor(A, 60)
+    _channels(h, True)
+    _tick(p, h, seconds=120)
+    assert _urgent(h) == []
+
+
+# -- Audit H2: pause ends are epoch seconds, bounded to a day ahead
+
+def test_a_clock_set_back_cannot_stretch_a_pause(h):
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    p._pause_sensor(A, 30)
+    h["wall"]["now"] -= timedelta(hours=30)               # the clock goes back
+    _tick(p, h)
+    ahead = p._paused[A] - h["wall"]["now"].timestamp()
+    assert 0 < ahead <= wlm.PAUSE_MAX_MINUTES * 60
+    assert any("clock moved back" in t for t in _logged(p, "warning"))
+
+
+def _write_pauses(folder, entry):
+    os.makedirs(_folder(folder), exist_ok=True)
+    with open(os.path.join(_folder(folder), wlm.PAUSE_FILE_NAME), "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "paused": {str(A): entry}}, f)
+
+
+def test_a_far_future_pause_is_brought_in_to_a_day(h):
+    folder = tempfile.mkdtemp(prefix="wlm-113-")
+    _write_pauses(folder, {"until": "2030-01-01 00:00:00", "name": "Kitchen Under Sink"})
+    p = make_plugin(prefs={"leakSensorId": str(A)}, install_dir=folder)
+    assert p._paused[A] == (START + timedelta(minutes=wlm.PAUSE_MAX_MINUTES)).timestamp()
+    with open(os.path.join(_folder(folder), wlm.PAUSE_FILE_NAME), encoding="utf-8") as f:
+        saved = json.load(f)["paused"][str(A)]
+    assert saved["until_epoch"] == p._paused[A]
+
+
+def test_an_epoch_pause_far_ahead_is_brought_in_too(h):
+    folder = tempfile.mkdtemp(prefix="wlm-113-")
+    _write_pauses(folder, {"until_epoch": START.timestamp() + 10 * 86400})
+    p = make_plugin(prefs={"leakSensorId": str(A)}, install_dir=folder)
+    assert p._paused[A] - START.timestamp() == wlm.PAUSE_MAX_MINUTES * 60
+
+
+def test_an_old_format_pause_file_loads(h):
+    folder = tempfile.mkdtemp(prefix="wlm-113-")
+    _write_pauses(folder, {"until": "2026-12-17 10:00:00", "name": "Kitchen Under Sink"})
+    p = make_plugin(prefs={"leakSensorId": str(A)}, install_dir=folder)
+    assert p._paused == {A: datetime(2026, 12, 17, 10, 0, 0).timestamp()}
+    _tick(p, h)
+    assert p._paused_text([p.watches[A]]) == "Kitchen Under Sink until 10am"
+
+
+def test_pause_length_follows_epoch_time_not_local_time(h, monkeypatch):
+    """Across the October clock change local time repeats an hour; the pause
+    still ends after the minutes asked for, by the epoch clock."""
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    epoch = {"t": 1_000_000.0}
+    monkeypatch.setattr(wlm, "_epoch", lambda: epoch["t"])
+    p._pause_sensor(A, 60)
+    assert p._paused[A] == 1_000_000.0 + 3600
+    epoch["t"] += 3599
+    _tick(p, h)
+    assert A in p._paused
+    epoch["t"] += 1
+    _tick(p, h)
+    assert A not in p._paused
+
+
+# -- Audit fold-ins and surviving mutants
+
+def test_pause_drops_an_in_progress_check_for_the_whole_pause(h, monkeypatch):
+    monkeypatch.setattr(wlm, "QUICK_RETEST_DELAY", 5)
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    dev = FakeStatusDevice(9204, sensor_id=A)
+    indigo_stub.devices[dev.id] = dev
+    p.deviceStartComm(dev)
+    _wet(h["s"][A])
+    _tick(p, h)
+    assert dev.states["status"] == "checking"
+    p._pause_sensor(A, 10)
+    for _ in range(5):
+        _tick(p, h, seconds=10)
+        assert dev.states["status"] == "paused"
+
+
+def test_freeze_limits_are_strict(h):
+    p = _freeze_plugin(h)
+    s = h["s"][A]
+    s.states["temperature"] = 2                           # at the limit: not below it
+    _tick(p, h, times=2)
+    assert _normal(h) == []
+    s.states["temperature"] = 1.9
+    _tick(p, h)
+    assert len(_normal(h)) == 1
+    s.states["temperature"] = 3                           # limit plus one: not above it
+    _tick(p, h)
+    assert len(_normal(h)) == 1
+    s.states["temperature"] = 3.1
+    _tick(p, h)
+    assert len(_normal(h)) == 2
+
+
+def test_an_undeliverable_freeze_warning_logs_once_per_retry(h, monkeypatch):
+    monkeypatch.setattr(wlm, "ALERT_RETRY_BACKOFF", 60)
+    p = _freeze_plugin(h)
+    _channels(h, False)
+    h["s"][A].states["temperature"] = -1
+    _tick(p, h)
+    _tick(p, h, seconds=60, times=3)
+    below = [t for t in _logged(p, "warning") if "below the freeze limit" in t]
+    nobody = [t for t in _logged(p, "warning") if "reached nobody" in t]
+    assert len(below) == 1 and len(nobody) == 4
+
+
+def test_history_load_is_bounded(h):
+    folder = tempfile.mkdtemp(prefix="wlm-113-")
+    os.makedirs(_folder(folder))
+    leaks = [{"sensor": f"S{n}"} for n in range(25)]
+    with open(os.path.join(_folder(folder), wlm.HISTORY_FILE_NAME), "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "leaks": leaks}, f)
+    p = make_plugin(prefs={"leakSensorId": str(A)}, install_dir=folder)
+    assert [e["sensor"] for e in p._history] == [f"S{n}" for n in range(5, 25)]
+
+
+def test_a_paused_sensor_that_stops_answering_says_nothing(h):
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    p.triggerStartProcessing(FakeTrigger(1, "sensorNotAnswering"))
+    dev = FakeStatusDevice(9205, sensor_id=A)
+    indigo_stub.devices[dev.id] = dev
+    p.deviceStartComm(dev)
+    p._pause_sensor(A, 30)
+    h["s"][A].errorState = "timeout"
+    _tick(p, h, seconds=60, times=3)
+    assert _props(h) == [] and _fired(h) == []
+    assert dev.states["status"] == "paused" and dev.states["sensorsNotAnswering"] == 0
+
+
+def test_resume_is_saved_through_a_restart(h):
+    folder = tempfile.mkdtemp(prefix="wlm-113-")
+    p = make_plugin(prefs={"leakSensorId": str(A)}, install_dir=folder)
+    p._pause_sensor(A, 60)
+    p._resume(A)
+    q = make_plugin(prefs={"leakSensorId": str(A)}, install_dir=folder)
+    assert q._paused == {}
+
+
+def test_a_paused_sensor_deleted_from_indigo_says_nothing(h):
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    p._pause_sensor(A, 30)
+    del indigo_stub.devices[A]
+    _tick(p, h, seconds=60, times=3)
+    assert _props(h) == []
+    assert not [t for t in _logged(p, "error") if "not found" in t]
+    assert not p.watches[A].missing
+
+
+def test_a_sensor_already_not_answering_reads_paused_once_paused(h):
+    p = make_plugin(prefs={"leakSensorId": str(A)})
+    dev = FakeStatusDevice(9206, sensor_id=A)
+    indigo_stub.devices[dev.id] = dev
+    p.deviceStartComm(dev)
+    h["s"][A].errorState = "timeout"
+    _tick(p, h)
+    assert dev.states["status"] == "not answering"
+    p._pause_sensor(A, 30)
+    _tick(p, h)
+    assert dev.states["status"] == "paused" and dev.states["sensorsNotAnswering"] == 0

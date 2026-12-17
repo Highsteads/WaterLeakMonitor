@@ -142,7 +142,7 @@ import sys as _sys
 import tempfile as _tempfile
 import threading as _threading
 import time as _time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 _sys.path.insert(0, _os.getcwd())
 try:
@@ -277,9 +277,20 @@ def _as_int(value, default):
 
 
 def _now():
-    """The wall clock. One seam, so tests can move it (pauses use wall time,
-    as a pause must survive a restart and monotonic time does not)."""
+    """The wall clock as local time, for what is said and recorded. One seam,
+    so tests can move it."""
     return datetime.now()
+
+
+def _epoch():
+    """Seconds since the epoch, for pause end times: unlike local time it does
+    not jump an hour at a clock change. One seam, so tests can move it."""
+    return _time.time()
+
+
+def _local(epoch_seconds):
+    """An epoch time as local time, for saying it."""
+    return datetime.fromtimestamp(epoch_seconds)
 
 
 def _as_float(value):
@@ -357,7 +368,7 @@ _MONTHS = ("January", "February", "March", "April", "May", "June", "July",
 def _say_when(when, today=None):
     """A time as a person says it, with the date when it is not today:
     '3:42pm', or '3:42pm on 14 December'."""
-    today = today or datetime.now().date()
+    today = today or _now().date()
     if when.date() == today:
         return _say_clock(when)
     return f"{_say_clock(when)} on {when.day} {_MONTHS[when.month - 1]}"
@@ -500,7 +511,7 @@ class Plugin(indigo.PluginBase):
         self._leak_file_lock     = _threading.RLock()   # one save at a time (loop, menus, devices)
         self._leak_file          = self._leak_file_path(pluginId)
         self._orphan_leaks       = self._load_leak_file()   # confirmed leaks with no watch yet
-        self._paused             = self._load_pauses()      # sensor id -> datetime the pause ends
+        self._paused             = self._load_pauses()      # sensor id -> epoch seconds the pause ends
         self._history            = self._load_history()     # the last confirmed leaks, oldest first
         self._load_prefs(pluginPrefs, first_load=True)
 
@@ -819,34 +830,51 @@ class Plugin(indigo.PluginBase):
     # ----------------------------------------------------------------
 
     def _load_pauses(self):
-        """{sensor id: datetime the pause ends}. A pause that ended while the
-        plugin was stopped is dropped: that sensor is checked from scratch."""
+        """{sensor id: epoch seconds the pause ends}. A pause that ended while
+        the plugin was stopped is dropped: that sensor is checked from scratch.
+        An end more than PAUSE_MAX_MINUTES ahead (a clock set back, an edited
+        file) is brought in to PAUSE_MAX_MINUTES from now. An entry written as a
+        local time string (the first 1.13.0 build) is converted once."""
         found = {}
+        now_e = _epoch()
+        changed = False
         for key, entry in (self._read_extra(PAUSE_FILE_NAME, "paused", dict, "list of paused "
                                             "sensors") or {}).items():
             dev_id = _as_int(key, 0)
-            until = entry.get("until") if isinstance(entry, dict) else None
-            try:
-                until = datetime.strptime(str(until), STATE_TIME_FORMAT)
-            except (ValueError, TypeError):
+            if dev_id <= 0 or not isinstance(entry, dict):
                 continue
-            if dev_id <= 0:
-                continue
+            until = _as_float(entry.get("until_epoch"))
+            if until is None:
+                try:
+                    until = datetime.strptime(str(entry.get("until")), STATE_TIME_FORMAT).timestamp()
+                except (ValueError, TypeError, OverflowError, OSError):
+                    continue
+                changed = True
             name = str(entry.get("name") or f"sensor {dev_id}")
-            if until <= _now():
+            if until <= now_e:
                 self.logger.info(f"The pause on {name} ended while the plugin was stopped, so "
                                  f"it is watched again from scratch.")
+                changed = True
                 continue
+            if until - now_e > PAUSE_MAX_MINUTES * 60:
+                until = now_e + PAUSE_MAX_MINUTES * 60
+                changed = True
+                self.logger.warning(f"The pause on {name} ended more than a day ahead, so it now "
+                                    f"ends a day from now.")
             found[dev_id] = until
-            self.logger.info(f"{name} is still paused until {_say_when(until)}, so it gives no "
-                             f"alerts until then.")
+            self.logger.info(f"{name} is still paused until {_say_when(_local(until))}, so it "
+                             f"gives no alerts until then.")
+        if changed:
+            self._paused = found
+            self._save_pauses()
         return found
 
     def _save_pauses(self):
         path = self._data_file(PAUSE_FILE_NAME)
         if not path:
             return
-        paused = {str(dev_id): {"until": until.strftime(STATE_TIME_FORMAT),
+        paused = {str(dev_id): {"until_epoch": until,
+                                "until": _local(until).strftime(STATE_TIME_FORMAT),
                                 "name": self._sensor_name(dev_id)}
                   for dev_id, until in list(self._paused.items())}
         self._write_json(path, {"version": EXTRA_FILE_VERSION, "paused": paused},
@@ -867,21 +895,24 @@ class Plugin(indigo.PluginBase):
             return False
         watch = self.watches[dev_id]
         watch.name = self._sensor_name(dev_id) if dev_id in indigo.devices else watch.name
-        until = _now() + timedelta(minutes=minutes_n)
+        until = _epoch() + minutes_n * 60
         self._paused[dev_id] = until
         if not watch.confirmed:
             watch.confirm_at  = None     # a check in progress is dropped; it starts again after
             watch.wet_seen_at = None
         self._save_pauses()
         length = _describe_duration(minutes_n * 60)
+        said_until = _say_when(_local(until))
         if watch.confirmed:
+            first = ("" if watch.alert_sent or watch.acknowledged else
+                     " Its first alert has not got through yet, so that is still tried.")
             self.logger.warning(
-                f"{watch.name} is paused for {length}, until {_say_when(until)}, while its "
+                f"{watch.name} is paused for {length}, until {said_until}, while its "
                 f"confirmed leak is still on record. No repeat alerts are sent for it until "
-                f"then, and it still shows as a leak.")
+                f"then, and it still shows as a leak.{first}")
         else:
             self.logger.info(
-                f"{watch.name} is paused for {length}, until {_say_when(until)}. It gives no "
+                f"{watch.name} is paused for {length}, until {said_until}. It gives no "
                 f"alerts and nothing is switched for it until then. If it still reads wet when "
                 f"the pause ends, it is checked again from the start.")
         return True
@@ -909,9 +940,16 @@ class Plugin(indigo.PluginBase):
         until = self._paused.get(watch.dev_id)
         if until is None:
             return False
-        if _now() >= until:
+        now_e = _epoch()
+        if now_e >= until:
             self._end_pause(watch.dev_id)
             return False
+        if until - now_e > PAUSE_MAX_MINUTES * 60:
+            # The clock went back: never let a pause last more than a day from now.
+            self._paused[watch.dev_id] = now_e + PAUSE_MAX_MINUTES * 60
+            self._save_pauses()
+            self.logger.warning(f"The clock moved back, so the pause on {watch.name} now ends a "
+                                f"day from now at the latest.")
         return True
 
     def _paused_text(self, watches):
@@ -921,7 +959,7 @@ class Plugin(indigo.PluginBase):
             until = self._paused.get(watch.dev_id)
             if until is None:
                 continue
-            text = f"{watch.name} until {_say_when(until)}"
+            text = f"{watch.name} until {_say_when(_local(until))}"
             if watch.confirmed:
                 text += " (leak on record, no repeat alerts)"
             said.append(text)
@@ -938,7 +976,7 @@ class Plugin(indigo.PluginBase):
     def _add_history(self, name, dev_id, since, response_text, alerted, acknowledged, how):
         """Keep one ended confirmed leak, the newest last, HISTORY_KEEP at most."""
         ended = _now()
-        self._history.append({
+        entry = {
             "sensor":        str(name),
             "sensor_id":     int(dev_id),
             "confirmed_at":  since.strftime(STATE_TIME_FORMAT) if since else "",
@@ -948,12 +986,13 @@ class Plugin(indigo.PluginBase):
             "response_text": str(response_text or ""),
             "alerted":       bool(alerted),
             "acknowledged":  bool(acknowledged),
-        })
-        self._history = self._history[-HISTORY_KEEP:]
-        path = self._data_file(HISTORY_FILE_NAME)
-        if path:
-            self._write_json(path, {"version": EXTRA_FILE_VERSION, "leaks": self._history},
-                             "the leak history")
+        }
+        with self._leak_file_lock:
+            self._history = (self._history + [entry])[-HISTORY_KEEP:]
+            path = self._data_file(HISTORY_FILE_NAME)
+            if path:
+                self._write_json(path, {"version": EXTRA_FILE_VERSION, "leaks": list(self._history)},
+                                 "the leak history")
 
     @staticmethod
     def _history_sentence(entry):
@@ -972,14 +1011,15 @@ class Plugin(indigo.PluginBase):
                    f"{_MONTHS[since.month - 1]} {since.year}."
         else:
             text = f"{name} found a leak."
+        today = _now().date()
         if ended:
             seconds = entry.get("seconds")
             length = (f", {_describe_duration(seconds)} later"
                       if isinstance(seconds, (int, float)) else "")
             if entry.get("how") == "by hand":
-                text += f" Its record was cleared by hand at {_say_when(ended)}{length}."
+                text += f" Its record was cleared by hand at {_say_when(ended, today)}{length}."
             else:
-                text += f" It read dry again at {_say_when(ended)}{length}."
+                text += f" It read dry again at {_say_when(ended, today)}{length}."
         done = str(entry.get("response_text") or "").strip()
         text += f" {done}" if done else " Nothing was switched."
         text += " An alert was sent." if entry.get("alerted") else " No alert got through."
@@ -1002,7 +1042,7 @@ class Plugin(indigo.PluginBase):
             self.logger.info(self._history_sentence(entry))
         for watch in current:
             since = watch.leaking_since
-            when = f" since {_say_when(since)}" if since else ""
+            when = f" since {_say_when(since, _now().date())}" if since else ""
             self.logger.info(f"{watch.name} has a confirmed leak on record{when}, which has not "
                              f"read dry yet.")
 
@@ -1134,7 +1174,9 @@ class Plugin(indigo.PluginBase):
             body = (f"{place} reads {_say_degrees(temp)}, below the {_say_degrees(limit)} you "
                     f"chose, so the pipes near it could freeze. Keep the heating on or lag the "
                     f"pipes.")
-            self.logger.warning(f"{place} reads {_say_degrees(temp)}, below the freeze limit")
+            if not watch.freeze_retry_at:
+                # Said once per cold spell; a retry logs only the "reached nobody" line.
+                self.logger.warning(f"{place} reads {_say_degrees(temp)}, below the freeze limit")
             if self._send_status_notice(f"Freezing at {place}", body):
                 watch.freeze_told = True
                 watch.freeze_next = now + FREEZE_GAP
@@ -1196,8 +1238,9 @@ class Plugin(indigo.PluginBase):
 
     def pausedSensorChoices(self, filter="", valuesDict=None, typeId="", targetId=0):
         """Resume a Sensor: every paused sensor, with when its pause ends."""
-        found = sorted(((str(dev_id), f"{self._sensor_name(dev_id)} (until {_say_when(until)})")
-                        for dev_id, until in self._paused.items()),
+        found = sorted(((str(dev_id),
+                         f"{self._sensor_name(dev_id)} (until {_say_when(_local(until))})")
+                        for dev_id, until in list(self._paused.items())),
                        key=lambda pair: pair[1].lower())
         return [("0", "Every paused sensor")] + found
 
@@ -1665,6 +1708,7 @@ class Plugin(indigo.PluginBase):
             sensor = indigo.devices[watch.dev_id]
         except KeyError:
             if self._check_pause(watch):
+                self._deliver_while_paused(watch, now, REASON_MISSING)
                 return
             watch.missing = True
             self._log_sensor_missing(watch)
@@ -1672,7 +1716,10 @@ class Plugin(indigo.PluginBase):
             return
         watch.name = sensor.name
         if self._check_pause(watch):
-            return      # paused: no alerts, no response, no notices until it ends
+            # Paused: no alerts, no response, no notices until it ends, except
+            # the first alert of a confirmed leak that has not got through yet.
+            self._deliver_while_paused(watch, now)
+            return
         if watch.missing:
             watch.missing          = False
             watch.missing_log_next = 0.0
@@ -1752,6 +1799,12 @@ class Plugin(indigo.PluginBase):
             self._deliver(watch, now)
         watch.last_state = True
 
+    def _deliver_while_paused(self, watch, now, lost_reason=None):
+        """A pause never stops the first alert of a confirmed leak from being
+        retried until it gets through; it stops only the repeats."""
+        if watch.confirmed and not watch.alert_sent and not watch.acknowledged:
+            self._deliver(watch, now, lost_reason=lost_reason)
+
     def _deliver(self, watch, now, lost_reason=None):
         """A confirmed leak's alert: send it until one channel takes it, then
         repeat it every reAlertMinutes if set. Runs whether or not the sensor is
@@ -1830,7 +1883,7 @@ class Plugin(indigo.PluginBase):
         else:
             self.logger.info(f"Leak sensor '{watch.name}' is dry again")
         self._record_event_on_devices(watch, {
-            "lastClearedTime": datetime.now().strftime(STATE_TIME_FORMAT),
+            "lastClearedTime": _now().strftime(STATE_TIME_FORMAT),
         })
         self._fire_event("leakCleared", watch.dev_id)
         self._add_history(watch.name, watch.dev_id, since, watch.response_text,
@@ -1839,8 +1892,8 @@ class Plugin(indigo.PluginBase):
         if self.tell_when_dry and not by_hand:
             body = f"{watch.name} is dry again."
             if since:
-                body += (f" It was wet for {_describe_duration((datetime.now() - since).total_seconds())}, "
-                         f"from {_say_when(since)}.")
+                body += (f" It was wet for {_describe_duration((_now() - since).total_seconds())}, "
+                         f"from {_say_when(since, _now().date())}.")
             if responded_shutoff:
                 body += " Nothing has been turned back on, so open the water again yourself once it is safe."
             self._send_status_notice(f"{watch.name} is dry again", body)
