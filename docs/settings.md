@@ -12,7 +12,7 @@ All the settings are in one place. Open them with **Plugins → Water Leak Monit
 | Setting | What it does |
 |---|---|
 | **Leak sensors** | Every sensor in Indigo that could be a leak sensor. Click one to pick it, and hold Command while you click to pick more. Each one is watched on its own, and each alert names the sensor that found water. |
-| **Also watch sensor ID** | The ID number of one more sensor. This was the only way to choose a sensor before version 1.11.0, and a number already in it is still watched, so an upgrade carries on as before. You can leave it as it is, or pick the sensor in the list above and empty this box. If it holds something that is not a number, the Event Log says that once. |
+| **Also watch sensor ID** | The ID number of one more sensor. This was the only way to choose a sensor before version 1.11.0, and a number already in it is still watched, so an upgrade carries on as before. You can leave it as it is, or pick the sensor in the list above and empty this box. **Save** refuses something that is not a number or an ID no device has. |
 
 A sensor chosen in a [Water Leak Status device](triggers.md) is watched too. If no sensor is chosen anywhere, the plugin watches nothing and says so once in the Event Log.
 
@@ -22,7 +22,12 @@ A sensor chosen in a [Water Leak Status device](triggers.md) is watched too. If 
 |---|---|
 | **Alert Email Address** | The address the email alerts go to. If the shared `IndigoSecrets.py` file described below holds an address, that one is used instead and this box is ignored. |
 | **Email Subject** | The subject line of the email alerts. It starts as `[URGENT ALERT] Water Leak Detected`, and a blank box goes back to that. |
-| **Re-alert every (minutes)** | While a sensor stays wet, the plugin sends the alerts again this often. Nought, the starting value, means one alert per leak. A blank box or anything that is not a whole number counts as nought. |
+| **Re-alert every (minutes)** | While a sensor stays wet, the plugin sends the alerts again this often. Nought, the starting value, means one alert per leak. **Save** refuses anything that is not a whole number. |
+| **Leak alert priority** | **High**, the starting choice, or **Emergency**, which Pushover repeats every ten minutes until you acknowledge it. |
+| **Also send Pushover to user key** | A second person's Pushover user key. Every message goes to them as well. `WATERLEAK_PUSHOVER_USER2` in `IndigoSecrets.py` is used first if it is there. |
+| **Tell me when it is dry again** | Sends a normal-priority message when a confirmed leak has read dry for a minute. Off to start with. |
+| **Warn if not heard from for (days)** | A message once a sensor has said nothing to Indigo for this many days. Nought, the starting value, turns it off. |
+| **Warn when battery is at or below (%)** | A message once a sensor's battery reading is this low. Nought turns it off. |
 
 ## What to do about a leak
 
@@ -55,6 +60,6 @@ A blank copy, `IndigoSecrets_example.py`, comes inside the plugin. To use it:
 3. Fill in the line `WATERLEAK_ALERT_EMAIL = ""` with your address between the quotes.
 4. Restart the plugin, as it reads the file when it starts.
 
-When the file has an address, it is used, whatever the Configure box says. This plugin needs nothing else from the file.
+When the file has an address, it is used, whatever the Configure box says. The file can also hold `WATERLEAK_PUSHOVER_USER2`, a second person's Pushover user key, which is used before the Configure box in the same way. This plugin needs nothing else from the file.
 
 If neither the file nor the Configure box has an address, the Event Log shows a red line saying no alert email is configured, each time the plugin starts. Pushover alerts still go out.

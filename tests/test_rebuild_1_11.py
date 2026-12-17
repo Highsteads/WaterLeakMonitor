@@ -71,6 +71,10 @@ def house(monkeypatch):
     reset_server()
     monkeypatch.setattr(wlm, "QUICK_RETEST_DELAY", 0)
     monkeypatch.setattr(wlm, "ALERT_RETRY_BACKOFF", 0)
+    # The dry hold and the urgent floor (batch W) are tested in test_batch_w.py;
+    # off here so these tests keep checking what they were written for.
+    monkeypatch.setattr(wlm, "DRY_HOLD_SECONDS", 0)
+    monkeypatch.setattr(wlm, "URGENT_FLOOR", 0)
     sensors = {
         A: FakeSensor(name="Kitchen Under Sink", states={"onOffState": False}),
         B: FakeSensor(name="Bathroom Boiler", states={"waterLeak": False, "onOffState": False}),
@@ -129,7 +133,7 @@ def test_a_1_10_install_still_alerts_unchanged(house):
     assert len(urgent) == 1 and "Bathroom Boiler" in urgent[0]["msgBody"]
     assert urgent[0]["msgSound"] == "vibrate"
     email = indigo_stub.server.sendEmailTo.call_args.kwargs
-    assert email["subject"] == "[URGENT ALERT] Water Leak Detected"
+    assert email["subject"] == "[URGENT ALERT] Water leak at Bathroom Boiler"
     assert "Bathroom Boiler" in email["body"]
     house["device"].turnOff.assert_not_called()
     house["device"].turnOn.assert_not_called()
@@ -245,7 +249,7 @@ def test_the_valve_is_shut_and_the_group_run_once_per_leak(house):
     assert house["device"].turnOff.call_count == 1
     assert house["group"].execute.call_count == 1
     body = _urgent(house["pushover"])[0]["msgBody"]
-    assert "Mains Valve has been turned off." in body
+    assert "Mains Valve has been told to turn off." in body
     assert "Leak Lights has been run." in body
 
 

@@ -13,18 +13,18 @@ When one of your sensors finds water and is still wet five seconds later, the pl
 |---|---|
 | **Title** | Water leak at *your sensor's name* |
 | **Message** | For example: "Kitchen Under Sink found water at 3:42pm and was still wet when checked again 5 seconds later, so this is a real leak, not a splash." |
-| **How it arrives** | At high priority, which Pushover shows even during the quiet hours you set in its app, and with the phone set to vibrate rather than play a sound |
+| **How it arrives** | At high priority, which Pushover shows even during the quiet hours you set in its app, and with the phone set to vibrate rather than play a sound. Set **Leak alert priority** to Emergency and Pushover repeats it every ten minutes until you acknowledge it. |
 
-If you have set the plugin to shut a valve or run an action group, the message ends by saying what it did, such as "Mains Valve has been turned off." If it tried and could not, it says so, so you know to go and turn it by hand.
+If you have set the plugin to shut a valve or run an action group, the message ends by saying what it did, such as "Mains Valve has been told to turn off." If the device is disabled in Indigo, or Indigo shows it as not answering, the message says so, so you know to go and turn it by hand. About ten seconds after the command the plugin reads the device once. If it does not show the state it was told to take, you get one more urgent message, **Check Mains Valve now**. The plugin never sends the command a second time.
 
-The message goes to whoever the Pushover plugin is set up to send to.
+The message goes to whoever the Pushover plugin is set up to send to, and to a second person too if you fill in **Also send Pushover to user key**.
 
 ## The email
 
 | Part | What it says |
 |---|---|
 | **To** | The address in **Alert Email Address**, or in the shared `IndigoSecrets.py` file if you keep it there |
-| **Subject** | The **Email Subject** setting, which starts as `[URGENT ALERT] Water Leak Detected` |
+| **Subject** | The title of the Pushover message, such as `[URGENT ALERT] Water leak at Kitchen Under Sink`. If you have set your own **Email Subject**, it goes in front, followed by a colon. |
 | **Body** | The same words as the Pushover message |
 
 The email goes out through Indigo's own Email+ plugin, using the mail account set up there.
@@ -39,7 +39,9 @@ If you set **Re-alert every (minutes)** to a number above nought, the plugin sen
 
 ## Test alerts
 
-**Send Test Alert** in the Plugins menu sends a Pushover message titled **Water leak test** and an email, with **(TEST)** after the name of the first sensor the plugin watches. They go at the same priority as a real alert, so the test shows you how a real one arrives on your phone.
+**Send Test Alert** in the Plugins menu sends a Pushover message titled **Water leak test** and an email with the same subject, with **(TEST)** after the name of the first sensor the plugin watches. They go at the same priority as a real alert, so the test shows you how a real one arrives on your phone.
+
+**Simulate a Leak** sends the whole leak alert for a sensor you choose, titled **TEST: Water leak at** *the sensor's name*, and can run the shut-off and action group as well if you tick the box.
 
 ## When a sensor stops answering
 
@@ -51,8 +53,21 @@ If Indigo shows a sensor with an error, or you disable it, the plugin cannot see
 | **Email subject** | Water Leak Monitor: Leak sensor not answering |
 | **Message** | *Your sensor's name* has stopped answering, with what Indigo shows for it, such as "no ack", and a promise of another message when it is back |
 
-When the sensor answers again, a second message titled **Leak sensor back** says how long it was gone, such as "after 12 minutes". You get no more than one "not answering" message every half an hour for each sensor, however often it drops in and out.
+When the sensor answers again, a second message titled **Leak sensor back** says how long it was gone, such as "after 12 minutes". You get no more than one "not answering" message every half an hour for each sensor, however often it drops in and out. If neither Pushover nor email takes the message, the plugin tries again every minute.
+
+The same message goes out when a sensor has been deleted from Indigo, or gives no wet or dry reading at all (a device chosen by mistake).
+
+If a sensor reads wet and then stops answering before the second look five seconds later, you get an urgent **Possible water leak at** *the sensor's name* instead, because a flooded sensor can go quiet.
+
+If a leak has been confirmed and the sensor then stops answering, the leak alert still goes out, and keeps being tried until it does. It says when the leak was confirmed and that the sensor has since stopped answering.
+
+## Other warnings you can ask for
+
+- **Warn if not heard from for (days)**: a message once a sensor has said nothing to Indigo for that many days.
+- **Warn when battery is at or below (%)**: a message once a sensor's battery reading falls that low.
+
+Both go at normal priority, once, and again only after the sensor has been put right.
 
 ## When the water clears
 
-The plugin sends no all-clear message. When a sensor with a confirmed leak reads dry again, the Event Log says so, the **Leak Cleared** trigger runs, and the next time the sensor reads wet the plugin alerts you afresh. It never turns a valve or plug back on by itself.
+When a sensor with a confirmed leak has read dry for a minute, the Event Log says so, the **Leak Cleared** trigger runs, and the next time the sensor reads wet the plugin alerts you afresh. A sensor that flicks between wet and dry inside that minute stays one leak, so it cannot set off a stream of alerts. Tick **Tell me when it is dry again** for a normal-priority message saying how long it was wet. The plugin never turns a valve or plug back on by itself.

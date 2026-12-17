@@ -36,6 +36,41 @@
         <Description>If a confirmed leak keeps flowing, re-send the alert this often. 0 = alert once only (default).</Description>
     </Field>
 
+    <Field type="menu" id="leakPriority" defaultValue="1">
+        <Label>Leak alert priority:</Label>
+        <List>
+            <Option value="1">High</Option>
+            <Option value="2">Emergency (repeats until you acknowledge it)</Option>
+        </List>
+    </Field>
+    <Field id="label_leakPriority_info" type="label">
+        <Label>High shows even in Pushover's quiet hours. Emergency also repeats every ten minutes until you acknowledge it in the Pushover app.</Label>
+    </Field>
+
+    <Field type="textfield" id="pushoverUser2" defaultValue="">
+        <Label>Also send Pushover to user key:</Label>
+    </Field>
+    <Field id="label_pushoverUser2_info" type="label">
+        <Label>Optional: a second person's Pushover user key, who gets every message too. WATERLEAK_PUSHOVER_USER2 in IndigoSecrets.py is used first if set.</Label>
+    </Field>
+
+    <Field type="checkbox" id="tellWhenDry" defaultValue="false">
+        <Label>Tell me when it is dry again:</Label>
+    </Field>
+    <Field id="label_tellWhenDry_info" type="label">
+        <Label>Send a normal-priority message when a confirmed leak has read dry for a minute, saying how long it was wet.</Label>
+    </Field>
+
+    <Field type="textfield" id="quietDays" defaultValue="0">
+        <Label>Warn if not heard from for (days):</Label>
+    </Field>
+    <Field type="textfield" id="lowBatteryPercent" defaultValue="0">
+        <Label>Warn when battery is at or below (%):</Label>
+    </Field>
+    <Field id="label_health_info" type="label">
+        <Label>A sensor with a flat battery can go quiet without Indigo showing an error. Each warning is sent once, at normal priority. 0 turns it off.</Label>
+    </Field>
+
     <Field type="separator" id="sep3"/>
 
     <Field id="label_response_info" type="label">

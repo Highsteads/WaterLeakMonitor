@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<Actions>
+    <SupportURL>https://highsteads.github.io/WaterLeakMonitor/plugin-menu.html</SupportURL>
+    <Action id="clearLeakRecord">
+        <Name>Clear a Leak Record</Name>
+        <CallbackMethod>clearLeakRecordAction</CallbackMethod>
+        <ConfigUI>
+            <Field id="sensorId" type="menu" defaultValue="0">
+                <Label>Sensor:</Label>
+                <List class="self" filter="all" method="watchedSensorChoices"/>
+            </Field>
+            <Field id="label_clear_info" type="label">
+                <Label>Forgets a confirmed leak, for a sensor that will not read dry again. The Leak Cleared trigger runs. Nothing is switched.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+</Actions>

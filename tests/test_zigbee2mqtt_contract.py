@@ -77,10 +77,11 @@ def test_availability_state_alone_is_not_the_signal(setup):
     assert len(_urgent_alerts(pushover)) == 1
 
 
-def test_an_outage_during_a_leak_is_not_a_new_leak_when_it_ends(setup):
+def test_an_outage_during_a_leak_is_not_a_new_leak_when_it_ends(setup, monkeypatch):
     """Wet and alerted -> bridge down -> back and still wet: the same leak, but
     the return sends one more urgent alert (as 1.10.3 did); the back notice says
-    it still reads wet. No second shut-off."""
+    it still reads wet. No second shut-off. (Urgent floor off here; batch W.)"""
+    monkeypatch.setattr(wlm, "URGENT_FLOOR", 0)
     plugin, sensor, pushover = setup
     sensor.states["waterLeak"] = True
     plugin._check_leak_sensor()
@@ -94,9 +95,10 @@ def test_an_outage_during_a_leak_is_not_a_new_leak_when_it_ends(setup):
     assert any("still reads wet" in b for b in bodies)
 
 
-def test_return_wet_alerts_even_when_the_offline_notice_is_suppressed(setup):
+def test_return_wet_alerts_even_when_the_offline_notice_is_suppressed(setup, monkeypatch):
     """Offline notice suppressed (inside the notice gap), yet a latched leak
     returning wet still sends the urgent alert, once, with no second response."""
+    monkeypatch.setattr(wlm, "URGENT_FLOOR", 0)
     plugin, sensor, pushover = setup
     sensor.states["waterLeak"] = True
     plugin._check_leak_sensor()
@@ -185,8 +187,9 @@ def _lose(sensor, change):
 
 @pytest.mark.parametrize("change", ["disabled", "bridge down", "offline"])
 def test_a_sensor_lost_during_the_retest_cancels_the_alert(setup, monkeypatch, change):
-    """Lost in the 5 s window: no leak alert. Before 1.10.2 a sensor disabled
-    in the window still confirmed a leak."""
+    """Lost in the 5 s window: no confirmed leak. Before 1.10.2 a sensor disabled
+    in the window still confirmed a leak. Since batch W the user gets one urgent
+    'possible leak' alert instead, never a 'Water leak at' one."""
     plugin, sensor, pushover = setup
     clock = _clocked(monkeypatch)
     sensor.states["waterLeak"] = True
@@ -194,7 +197,8 @@ def test_a_sensor_lost_during_the_retest_cancels_the_alert(setup, monkeypatch, c
     _lose(sensor, change)
     clock["t"] += 6
     plugin._check_leak_sensor()
-    assert _urgent_alerts(pushover) == []
+    titles = [c.kwargs["props"]["msgTitle"] for c in _urgent_alerts(pushover)]
+    assert titles == ["Possible water leak at Utility Leak"]
     assert plugin.watches[SENSOR_ID].alert_sent is False
     assert plugin.watches[SENSOR_ID].confirmed is False
 
@@ -218,7 +222,7 @@ def test_after_a_cancelled_retest_the_user_is_told_it_is_not_answering(setup, mo
     plugin._check_leak_sensor()
     plugin._check_leak_sensor()
     titles = [c.kwargs["props"]["msgTitle"] for c in pushover.executeAction.call_args_list]
-    assert titles == ["Leak sensor not answering"]
+    assert titles == ["Possible water leak at Utility Leak"]   # batch W: not just "not answering"
 
 
 def test_a_sensor_still_fine_after_the_retest_confirms(setup):

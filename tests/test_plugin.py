@@ -12,6 +12,7 @@
 
 import os
 import sys
+import tempfile
 import types
 import unittest
 import xml.etree.ElementTree as ET
@@ -33,6 +34,10 @@ _ind.PluginBase = _PB
 _ind.Dict = dict
 _ind.devices = {}
 _ind.server = MagicMock()
+_ind.kStateImageSel = types.SimpleNamespace(SensorTripped="SensorTripped", SensorOff="SensorOff",
+                                            Error="Error")
+_ind.kSensorAction = types.SimpleNamespace(RequestStatus="RequestStatus", TurnOn="TurnOn",
+                                           TurnOff="TurnOff", Toggle="Toggle")
 sys.modules["indigo"] = _ind
 
 _HERE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
@@ -60,14 +65,18 @@ class FakeSensor:
 PLUGIN_ID = "com.clives.indigoplugin.waterleakmonitor"
 
 
-def make_plugin(email="x@example.com", realert_minutes=0, prefs=None):
+def make_plugin(email="x@example.com", realert_minutes=0, prefs=None, install_dir=None):
     """A plugin built through the real __init__ from prefs shaped like the
     ones Indigo saves: by default exactly a 1.10 install (one sensor in the
-    old Leak Sensor Device ID box, everything a string)."""
+    old Leak Sensor Device ID box, everything a string). Its saved-leak file
+    goes in a fresh scratch folder unless install_dir names one (a restart)."""
     p = wlm.Plugin.__new__(wlm.Plugin)
     p.logger = MagicMock()
     p.pluginId = PLUGIN_ID
+    p.pluginDisplayName = "Water Leak Monitor"
+    p.pluginVersion = "1.11.0"
     p.sleep = lambda _s: None
+    _ind.server.getInstallFolderPath.return_value = install_dir or tempfile.mkdtemp(prefix="wlm-")
     base = {"leakSensorId": str(SENSOR_ID), "alertEmail": email, "alertSubject": "leak",
             "reAlertMinutes": str(realert_minutes)}
     base.update(prefs or {})
@@ -177,10 +186,14 @@ class TestAlertDeliveryLatch(unittest.TestCase):
 
 
 class TestStateMachine(unittest.TestCase):
-    """Rising-edge detection, latch clear on sensor-clear and errorState."""
+    """Rising-edge detection, latch clear on sensor-clear and errorState.
+    (The dry hold before a leak clears is tested in test_batch_w.py.)"""
 
     def setUp(self):
         _reset_server()
+        hold = patch.object(wlm, "DRY_HOLD_SECONDS", 0)
+        hold.start()
+        self.addCleanup(hold.stop)
         wlm.QUICK_RETEST_DELAY = 0
         wlm.ALERT_RETRY_BACKOFF = 0
         self.sensor = FakeSensor(states={"waterLeak": False})

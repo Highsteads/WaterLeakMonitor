@@ -238,6 +238,7 @@ INFLUXDB_DATABASE = ""
 # Each plugin will fall back to a PluginConfig field if these are blank.
 # ============================
 WATERLEAK_ALERT_EMAIL = ""
+WATERLEAK_PUSHOVER_USER2 = ""   # WaterLeakMonitor: optional second Pushover user key
 OVERHEAT_ALERT_EMAIL  = ""
 POWERCUT_EMAIL        = ""
 

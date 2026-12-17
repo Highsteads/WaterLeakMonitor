@@ -39,7 +39,11 @@ Once one alert has gone out, the plugin does not send another for the same leak 
 
 ## When the sensor reads dry
 
-When a sensor with a confirmed leak reads dry again, the Event Log says it is dry again, the **Leak Cleared** trigger runs, and the plugin is ready for the next leak. It sends no all-clear message.
+When a sensor with a confirmed leak reads dry, the plugin waits until it has stayed dry for a minute. Then the Event Log says it is dry again, the **Leak Cleared** trigger runs, and the plugin is ready for the next leak. If it reads wet again inside the minute, it is the same leak: nothing is switched or run again and no new alert goes out. It sends an all-clear message only if you ask for one in the [settings](settings.md).
+
+## After a restart
+
+The plugin keeps a small record of each confirmed leak in a file of its own, `confirmed_leaks.json`, in Indigo's `Preferences/Plugins/com.clives.indigoplugin.waterleakmonitor` folder. When the plugin or Indigo restarts, or a Water Leak Status device is stopped and started, a sensor that is still wet is the same leak: the shut-off, the action group, the **Leak Confirmed** trigger and the first alert do not run again. An alert that had not yet got through is still sent. If the file is damaged, the plugin starts with no leaks on record and says so once in the Event Log. **Clear a Leak Record** in the [plugin menu](plugin-menu.md), or the action of the same name, forgets a leak on a sensor that will never read dry again.
 
 ## When the sensor itself has a problem
 
@@ -47,7 +51,9 @@ If Indigo shows the sensor with an error, which is how many plugins show a devic
 
 A sensor that keeps dropping out for a moment and coming back would otherwise send a stream of messages, so the plugin sends no more than one "not answering" message every half an hour. If the sensor is still not answering when the half hour is up, you hear about it then.
 
-If the error comes in the middle of a leak, the plugin starts afresh when the sensor comes back, so a sensor that is still wet then brings a new alert.
+If the error comes in the middle of a leak, the confirmed leak stays on record. If the first alert has not yet got through, the plugin keeps trying, and the alert says the leak was confirmed and the sensor has since stopped answering. Repeat alerts carry on too. If the sensor comes back still wet you get one "Still a water leak" alert, no more than one every ten minutes however often it drops out, and the shut-off and the **Leak Confirmed** trigger do not run again.
+
+If a sensor reads wet and then stops answering before the five-second second look, the plugin cannot tell whether it is a leak, so it sends an urgent **Possible water leak** message straight away rather than the ordinary "not answering" one.
 
 ## When no sensor is chosen
 
