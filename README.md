@@ -2,7 +2,7 @@
 
 **Watch your water leak sensors from Indigo, get a Pushover message and an email the moment one finds water, and have a valve or plug shut off.**
 
-**Version:** 1.13.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
+**Version:** 1.13.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later, a leak sensor in Indigo, and the Pushover plugin or Email+ set up
 
 **[Read the full guide](https://highsteads.github.io/WaterLeakMonitor/)** — setting up, what the alerts look like, and what to do when something goes wrong.
 
@@ -56,6 +56,8 @@ Upgrading from 1.10 or earlier needs nothing doing: the sensor number you typed 
 The [full guide](https://highsteads.github.io/WaterLeakMonitor/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.13.1** — A short leak that dried up while no alert could be sent is now told to you once, late, with its times. Pushover is tried again when it fails even if the email was accepted, and a valve that has stopped answering is no longer taken as closed.
 
 **v1.13.0** — Five small things other leak systems have, and every one of them is off or unchanged until you use it, so an upgrade carries on exactly as before. **Acknowledge a Leak** stops the repeat alerts for a leak you already know about, while the leak stays on record. **Pause a Sensor** quietens one sensor for up to a day, and if it is still wet when the pause ends it is checked again from the start, so a real leak is still caught. There is an optional frost warning from a sensor's own temperature, the alert names the room when the sensor sits in a device folder, and **Show Leak History** lists the last 20 leaks.
 

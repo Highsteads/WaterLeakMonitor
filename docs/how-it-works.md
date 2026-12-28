@@ -33,13 +33,13 @@ If you have chosen a **Shut-off device** or an action group in the [settings](se
 
 The plugin sends the email and the Pushover message together. It counts the alert as sent when at least one of them is accepted — by Email+ for the email, or by the Pushover plugin for the message — without an error.
 
-If neither is accepted, the Event Log shows a red line saying the leak is confirmed but no alert could be delivered, and the plugin tries again every 60 seconds for as long as the sensor stays wet. It never marks a leak as dealt with until an alert has gone out.
+If neither is accepted, the Event Log shows a red line saying the leak is confirmed but no alert could be delivered, and the plugin tries again every 60 seconds for as long as the sensor stays wet. It never marks a leak as dealt with until an alert has gone out. If Pushover fails and only the email is accepted, Pushover is tried again every five minutes and later every quarter of an hour, because Email+ accepts a message before it knows whether it can send it. The email goes only once.
 
 Once one alert has gone out, the plugin does not send another for the same leak unless you have asked for repeats with **Re-alert every (minutes)**.
 
 ## When the sensor reads dry
 
-When a sensor with a confirmed leak reads dry, the plugin waits until it has stayed dry for a minute. Then the Event Log says it is dry again, the **Leak Cleared** trigger runs, and the plugin is ready for the next leak. If it reads wet again inside the minute, it is the same leak: nothing is switched or run again and no new alert goes out. It sends an all-clear message only if you ask for one in the [settings](settings.md).
+When a sensor with a confirmed leak reads dry, the plugin waits until it has stayed dry for a minute. Then the Event Log says it is dry again, the **Leak Cleared** trigger runs, and the plugin is ready for the next leak. If it reads wet again inside the minute, it is the same leak: nothing is switched or run again and no new alert goes out. It sends an all-clear message only if you ask for one in the [settings](settings.md), except that a leak nobody could be told about while it lasted gets one late message once no sensor is wet. That is kept in `unsent_leaks.json` beside the other files, and is given up after a week.
 
 ## After a restart
 

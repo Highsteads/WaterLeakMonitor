@@ -5,9 +5,9 @@
 #              confirms a leak with a retest, then alerts (Pushover + email),
 #              can shut a valve or plug off and run an action group, and keeps
 #              a Water Leak Status device and four trigger events up to date.
-# Author:      CliveS & Claude Opus 5.5
-# Date:        17-12-2026
-# Version:     1.13.0
+# Author:      CliveS & Claude Opus 5.5, Claude Opus 5.6
+# Date:        28-12-2026
+# Version:     1.13.1
 #
 # v1.13.0 (17-12-2026, Claude Opus 5.5): five small features rivals have, each
 # off or unchanged by default. Acknowledge a Leak stops the repeat alerts for a
@@ -222,7 +222,14 @@ LEAK_FILE_NAME      = "confirmed_leaks.json"
 LEAK_FILE_VERSION   = 1
 PAUSE_FILE_NAME     = "paused_sensors.json"     # 1.13.0: sensors paused, and until when
 HISTORY_FILE_NAME   = "leak_history.json"       # 1.13.0: the last confirmed leaks
+UNSENT_FILE_NAME    = "unsent_leaks.json"       # 1.13.1: leaks over before anyone could be told
 EXTRA_FILE_VERSION  = 1
+UNSENT_MAX_AGE      = 7 * 86400  # given up after a week, with a line in the log
+UNSENT_FAST_TRIES   = 10    # every UNSENT_GAP this many times, then UNSENT_SLOW_GAP
+LATE_SEND_QUIET     = 15    # no late message this soon after any send, so the sensors are read between
+LATE_SEND_CLEAR     = 150   # nor when a repeat alert falls due within this
+UNSENT_GAP          = 300   # long, because a send that hangs keeps the sensors from being read
+UNSENT_SLOW_GAP     = 900
 HISTORY_KEEP        = 20    # confirmed leaks kept in the history
 
 PAUSE_MIN_MINUTES   = 1
@@ -446,6 +453,9 @@ class _Watch:
         self.leaking_since       = None    # datetime the leak was confirmed
         self.response_text       = ""      # what the plugin did about it, for the alert
         self.alert_sent          = False   # True only once an alert has been DELIVERED
+        self.push_owed           = False   # the email was taken, but Pushover FAILED: only it is owed
+        self.push_tries          = 0
+        self.push_retry_at       = 0.0     # monotonic time of the next try of Pushover alone
         self.alert_retry_at      = 0.0     # monotonic time of the next delivery retry
         self.realert_at          = 0.0     # monotonic time of the next re-alert
         self.urgent_next         = 0.0     # earliest monotonic time for another "still wet" alert
@@ -481,6 +491,9 @@ class _Watch:
         self.leaking_since    = None
         self.response_text    = ""
         self.alert_sent       = False
+        self.push_owed        = False
+        self.push_tries       = 0
+        self.push_retry_at    = 0.0
         self.alert_retry_at   = 0.0
         self.dry_since        = None
         self.wet_after_outage = False
@@ -513,6 +526,10 @@ class Plugin(indigo.PluginBase):
         self._orphan_leaks       = self._load_leak_file()   # confirmed leaks with no watch yet
         self._paused             = self._load_pauses()      # sensor id -> epoch seconds the pause ends
         self._history            = self._load_history()     # the last confirmed leaks, oldest first
+        self._push_failed        = False   # the last Pushover was tried and not taken
+        self._push_taken         = False
+        self._last_send_end      = float("-inf")   # monotonic time the last Pushover try ended
+        self._unsent             = self._load_unsent()      # past leaks nobody has been told about
         self._load_prefs(pluginPrefs, first_load=True)
 
         if not self.email_to:
@@ -731,6 +748,7 @@ class Plugin(indigo.PluginBase):
             "responded":     bool(watch.responded),
             "response_text": watch.response_text or "",
             "alert_sent":    bool(watch.alert_sent),
+            "push_owed":     bool(watch.push_owed),
             "acknowledged":  bool(watch.acknowledged),
         }
 
@@ -746,6 +764,7 @@ class Plugin(indigo.PluginBase):
         watch.responded      = as_bool(entry.get("responded"), True)
         watch.response_text  = str(entry.get("response_text", "") or "")
         watch.alert_sent     = as_bool(entry.get("alert_sent"), False)
+        watch.push_owed      = as_bool(entry.get("push_owed"), False)      # absent before 1.13.1
         watch.acknowledged   = as_bool(entry.get("acknowledged"), False)   # absent before 1.13.0
         watch.name           = str(entry.get("name", "") or watch.name)
         now = _time.monotonic()
@@ -1512,7 +1531,8 @@ class Plugin(indigo.PluginBase):
                 raise
             except Exception as exc:
                 self.logger.error(f"Checking leak sensor '{watch.name}' failed: {exc}", exc_info=True)
-        for step in (self._check_shutoff_readback, self._check_trigger_sensors):
+        for step in (self._check_shutoff_readback, self._check_trigger_sensors,
+                     self._send_owed_push, self._send_unsent):
             try:
                 step()
             except self.StopThread:
@@ -1821,8 +1841,9 @@ class Plugin(indigo.PluginBase):
                 watch.urgent_next = now + URGENT_FLOOR
                 self._save_leak_file()
             else:
-                # Confirmed leak, but nothing was delivered - keep trying.
-                watch.alert_retry_at = now + ALERT_RETRY_BACKOFF
+                # Confirmed leak, but nothing was delivered - keep trying. The
+                # wait runs from the end of the send, which can itself be slow.
+                watch.alert_retry_at = _time.monotonic() + ALERT_RETRY_BACKOFF
                 self.logger.error(
                     f"[!] LEAK CONFIRMED at {watch.name} but NO alert could be delivered - "
                     f"retrying in {ALERT_RETRY_BACKOFF}s"
@@ -1836,6 +1857,42 @@ class Plugin(indigo.PluginBase):
             self._send_alerts(watch, still=True, lost_reason=lost_reason)
             watch.realert_at = now + self._realert_gap()
             watch.urgent_next = now + URGENT_FLOOR
+
+    def _late_must_wait(self):
+        """True while a late message may not hold up the loop: a sensor is being
+        checked, a leak has reached nobody, something was sent a moment ago, or
+        a repeat alert or a "dry again" is about to go. Each send can hang, and
+        two together would keep a second sensor's shut-off waiting for both."""
+        now = _time.monotonic()
+        if now - self._last_send_end < LATE_SEND_QUIET:
+            return True
+        return any(w.confirm_at is not None
+                   or (w.confirmed and not w.acknowledged
+                       and (not w.alert_sent or w.dry_since is not None
+                            or (self.realert_minutes > 0
+                                and w.realert_at - now < LATE_SEND_CLEAR)))
+                   for w in list(self.watches.values()))
+
+    def _send_owed_push(self):
+        """Try Pushover again, alone, for a leak whose email was taken while
+        Pushover failed. Email+ says yes before it has sent anything, so with
+        the internet down that yes proves nothing (1.13.1)."""
+        if self._late_must_wait():
+            return
+        for watch in list(self.watches.values()):
+            if (not watch.confirmed or not watch.push_owed or watch.acknowledged
+                    or _time.monotonic() < watch.push_retry_at):
+                continue
+            title, body = self._compose_alert(self._place(watch.dev_id, watch.name),
+                                              watch.leaking_since, watch.response_text)
+            if not self._send_pushover(_trim(title, TITLE_MAX), _trim(body, BODY_MAX)):
+                watch.push_tries += 1
+                watch.push_retry_at = _time.monotonic() + (
+                    UNSENT_GAP if watch.push_tries < UNSENT_FAST_TRIES else UNSENT_SLOW_GAP)
+            else:
+                watch.push_owed = False
+                self._save_leak_file()
+            return                                  # one send a tick
 
     def _quick_confirm_leak(self, watch):
         """The retest, QUICK_RETEST_DELAY after the first wet reading: read the
@@ -1889,7 +1946,15 @@ class Plugin(indigo.PluginBase):
         self._add_history(watch.name, watch.dev_id, since, watch.response_text,
                           watch.alert_sent, watch.acknowledged,
                           "by hand" if by_hand else "dry")
-        if self.tell_when_dry and not by_hand:
+        untold = not by_hand and not watch.alert_sent and not watch.acknowledged
+        if untold:
+            # Over before any alert got through: say so once, late, in place of
+            # the "dry again" message. It is only a message: nothing is shut off
+            # or run again for it.
+            self._add_unsent(watch, since)
+        elif not by_hand and watch.push_owed and not watch.acknowledged:
+            self._add_unsent(watch, since)      # the email went; Pushover is still owed
+        if self.tell_when_dry and not by_hand and not untold:
             body = f"{watch.name} is dry again."
             if since:
                 body += (f" It was wet for {_describe_duration((_now() - since).total_seconds())}, "
@@ -1899,6 +1964,101 @@ class Plugin(indigo.PluginBase):
             self._send_status_notice(f"{watch.name} is dry again", body)
         watch.reset_leak()
         self._save_leak_file()
+
+    # ----------------------------------------------------------------
+    # Leaks that were over before anyone could be told (1.13.1)
+    # ----------------------------------------------------------------
+
+    def _load_unsent(self):
+        found = self._read_extra(UNSENT_FILE_NAME, "leaks", list, "unsent leak messages") or []
+        kept = []
+        for entry in found:
+            try:
+                good = {"dev_id": int(entry["dev_id"]), "name": str(entry["name"]),
+                        "since": float(entry["since"]), "ended": float(entry["ended"]),
+                        "times": max(1, int(entry.get("times", 1))),
+                        "emailed": entry.get("emailed") is True,
+                        "push_owed": entry.get("push_owed") is True,
+                        "response_text": str(entry.get("response_text", "") or "")}
+                for key in ("since", "ended"):
+                    datetime.fromtimestamp(good[key])       # a time the clock can show
+                kept.append(good)
+            except Exception:
+                self.logger.warning("One saved message about a past leak was damaged and has "
+                                    "been dropped")
+        return kept
+
+    def _save_unsent(self):
+        path = self._data_file(UNSENT_FILE_NAME)
+        if path:
+            keys = ("dev_id", "name", "since", "ended", "times", "emailed", "push_owed",
+                    "response_text")
+            self._write_json(path, {"version": EXTRA_FILE_VERSION,
+                                    "leaks": [{k: e[k] for k in keys} for e in self._unsent]},
+                             "the unsent leak messages")
+
+    def _add_unsent(self, watch, since):
+        """One entry a sensor: leaks that follow each other make one message."""
+        ended = _now()
+        entry = next((e for e in self._unsent if e["dev_id"] == watch.dev_id), None)
+        if entry is None:
+            entry = {"dev_id": watch.dev_id, "since": (since or ended).timestamp(), "times": 0,
+                     "emailed": True, "push_owed": False, "response_text": ""}
+            self._unsent.append(entry)
+        entry["name"] = self._place(watch.dev_id, watch.name)
+        entry["ended"] = ended.timestamp()
+        entry["times"] += 1
+        # Email+ already has every one of these leaks: only Pushover is still owed.
+        entry["emailed"] = entry["emailed"] and watch.push_owed
+        entry["push_owed"] = entry["push_owed"] or watch.push_owed
+        entry["response_text"] = watch.response_text or entry["response_text"]
+        self._save_unsent()
+        self.logger.warning(f"The leak at {watch.name} is over, but the alert about it did not "
+                            f"get through. One message about it will be sent as soon as it can be.")
+
+    def _send_unsent(self):
+        """Send one message for a past leak nobody was told about, until it is
+        taken. One a tick, and none while any sensor is wet: a live leak comes
+        first, and a send can be slow. A leak that is acknowledged, or whose
+        sensor has stopped answering, does not hold it up: that could be for ever."""
+        if not self._unsent or self._late_must_wait() \
+                or any((w.confirmed or w.last_state) and not w.acknowledged and not w.not_answering
+                       for w in list(self.watches.values())):
+            return
+        entry = next((e for e in self._unsent if _time.monotonic() >= e.get("next", 0.0)), None)
+        if entry is None:
+            return
+        since = datetime.fromtimestamp(entry["since"])
+        ended = datetime.fromtimestamp(entry["ended"])
+        today = _now().date()
+        times = f", {entry['times']} times in all" if entry["times"] > 1 else ""
+        body = (f"{entry['name']} found water at {_say_when(since, today)} and was dry again by "
+                f"{_say_when(ended, today)}{times}. The alert could not be sent at the time, so "
+                f"this is late. Check there for damage and for what caused it.")
+        if entry["response_text"]:
+            body += f" At the time of the leak the alert would have said: {entry['response_text']}"
+            if self.shutoff_device_id:
+                body += " The plugin has not turned anything back on."
+        title = _trim(f"Earlier water leak at {entry['name']}", TITLE_MAX)
+        body = _trim(body, BODY_MAX)
+        if not entry["emailed"] and self._send_email(title, body):
+            entry["emailed"] = True
+            self._save_unsent()                     # so that a restart does not email it again
+        pushed = self._send_pushover(title, body, priority="1")
+        # Once Pushover has failed, only Pushover will do: one that is missing for
+        # a moment, while its plugin restarts, has not delivered anything.
+        entry["push_owed"] = entry["push_owed"] or self._push_failed
+        done = pushed or (entry["emailed"] and not entry["push_owed"])
+        if not done:
+            entry["tries"] = entry.get("tries", 0) + 1
+            entry["next"] = _time.monotonic() + (
+                UNSENT_GAP if entry["tries"] < UNSENT_FAST_TRIES else UNSENT_SLOW_GAP)
+            if _now().timestamp() - entry["ended"] <= UNSENT_MAX_AGE:
+                return
+            self.logger.warning(f"The message about the past leak at {entry['name']} could not "
+                                f"be sent for a week, so it has been given up")
+        self._unsent.remove(entry)
+        self._save_unsent()
 
     def _run_response(self, location, test=False):
         """On a confirmed leak: tell the shut-off device to turn off (or on) and
@@ -1980,11 +2140,15 @@ class Plugin(indigo.PluginBase):
                 on = getattr(dev, "onState", None)
             except KeyError:
                 dev, on = None, None
-            if on is not None and bool(on) == check["want_on"]:
+            # A device in error shows its last reading, not what it did just now.
+            lost = dev is not None and bool(str(getattr(dev, "errorState", "") or "").strip())
+            if on is not None and bool(on) == check["want_on"] and not lost:
                 self.logger.info(f"{check['name']} reads {command}, as it was told")
                 continue
             if dev is None:
                 shown = "it can no longer be found in Indigo"
+            elif lost:
+                shown = "Indigo shows it as not answering, so there is no knowing whether it did"
             elif on is None:
                 shown = (f"it has not reported turning {command} yet, and Indigo shows no on or "
                          f"off reading for it")
@@ -2076,12 +2240,20 @@ class Plugin(indigo.PluginBase):
 
     def _send_alerts(self, watch, still=False, lost_reason=None):
         """Send Email+ and Pushover alerts for a leak. Returns True if AT LEAST
-        ONE channel took it, so the caller only latches on a real hand-over."""
+        ONE channel took it, so the caller only latches on a real hand-over. A
+        Pushover that failed while the email was taken is noted as still owed."""
         title, body = self._compose_alert(self._place(watch.dev_id, watch.name),
                                           watch.leaking_since,
                                           watch.response_text, still=still,
                                           lost_reason=lost_reason)
-        return self._send_urgent(title, body)
+        taken = self._send_urgent(title, body)
+        if self._push_taken:
+            watch.push_owed = False
+        elif taken and not still and self._push_failed:
+            watch.push_owed = True
+            watch.push_tries = 0
+            watch.push_retry_at = _time.monotonic() + UNSENT_GAP
+        return taken
 
     def _send_urgent(self, title, body, test=False, priority=None):
         """Email and Pushover, cut to Pushover's limits. priority None is the
@@ -2125,7 +2297,9 @@ class Plugin(indigo.PluginBase):
 
     def _send_pushover(self, title, body, priority=None):
         """Hand the alert to the Pushover plugin (default user, plus the second
-        user if set). Returns True if any send was taken without an error."""
+        user if set). Returns True if any send was taken without an error.
+        _push_failed says a send was tried and none was taken."""
+        self._push_failed = self._push_taken = False
         try:
             pushover = indigo.server.getPlugin(PUSHOVER_PLUGIN_ID)
             if pushover is None or not pushover.isEnabled():
@@ -2133,6 +2307,7 @@ class Plugin(indigo.PluginBase):
                 return False
         except Exception as exc:
             self.logger.error(f"Failed to send Pushover alert: {exc}")
+            self._push_failed = True
             return False
         taken = False
         for user in self._pushover_users():
@@ -2149,6 +2324,9 @@ class Plugin(indigo.PluginBase):
                 taken = True
             except Exception as exc:
                 self.logger.error(f"Failed to send Pushover alert: {exc}")
+        self._push_failed = not taken
+        self._push_taken = taken
+        self._last_send_end = _time.monotonic()
         if taken:
             self.logger.info("[OK] Pushover alert handed to Pushover")
         return taken
@@ -2190,6 +2368,7 @@ class Plugin(indigo.PluginBase):
         if not (email_ok or push_ok):
             self.logger.warning(f"Sensor status message '{title}' reached nobody (no email or "
                                 f"Pushover took it)")
+        self._last_send_end = _time.monotonic()
         return email_ok or push_ok
 
     def _email_device_ready(self):

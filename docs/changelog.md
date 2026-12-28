@@ -7,6 +7,14 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 1.13.1 — 28 December 2026
+
+Three fixes, all for the day when something else has gone wrong as well.
+
+- **A leak that is over before any alert gets through is still told.** If the internet was down for the whole of a short leak, nobody ever heard of it unless they looked at the log. Now you get one message, **Earlier water leak at** *the sensor's name*, with when it was wet and when it was dry again. It waits while any sensor is wet, because a leak happening now comes first, it is kept through a restart, and it is given up after a week. It is only a message: nothing is shut off or run again for it.
+- **A failed Pushover is tried again even if the email went.** Email+ accepts a message at once and sends it later, so with the internet down it says yes while Pushover fails, and that yes used to end the trying. The email is still sent only once.
+- **A valve that is not answering is not taken as closed.** The check about 20 seconds after the shut-off could read the last state of a device in error and be satisfied with it. Now you get **Check** *the device's name* **now**. This is built from the documents and has not been proven on a real valve.
+
 ## 1.13.0 — 17 December 2026
 
 Five small features that other leak systems have. The ideas came from Home Assistant's Alert integration, Grohe Sense, YoLink and SmartThings, and no code was taken from any of them. Each one is off or unchanged until you use it, so an upgrade changes nothing.
